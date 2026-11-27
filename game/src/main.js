@@ -3,30 +3,33 @@
 // what is there. The game moves between five screens: title, play, paused, caught
 // and escaped. A gobble greets every run.
 //
-// ?seed=N fixes the farm's pattern. ?shot=start|play|caught|escaped|night (with
+// ?seed=N fixes the farm's pattern. ?shot=start|play|caught|escaped (with
 // &seed=N) stages that scene instead of running the loop, paints it twice and sets
 // window.__shotReady for a screenshot.
 //
 // window.__game is a small handle for play-testing: { state, screen(), start(),
-// forceCaught(), forceEscaped(), score() }.
+// forceCaught(), forceEscaped(), runPilot(seconds), score() }. runPilot drives
+// the live world with the autopilot, synchronously and with the real rules, and
+// proves an organic ESCAPED ending — it is how the play-test checks the win.
 //
 // Two subtleties worth keeping. First, a pointer click queues JUMP and CONFIRM at
-// once, so the loop checks whether the click landed on the mute or pause button
-// before anything else: a button click is spent there and never also jumps. Second,
-// that hit test only runs when the presses actually came from a pointer — a Space
-// press must never mute just because the mouse happens to rest on the mute button.
+// once, so the loop checks whether the click landed on a button before anything
+// else: a button click is spent there and never also jumps. Second, that hit test
+// only runs when the presses actually came from a pointer — a Space press must
+// never mute just because the mouse happens to rest on the mute button.
 // Movement presses are re-queued for step(), which reads them in step with the
 // world, so a jump pressed between two frames fires on the very next step.
 //
 // The music quickens as the level rises, and a warning cluck sounds the first time
 // each run the farmer closes inside the danger gap.
-import { BEST_KEY, FARMER, STEP } from './config.js';
+
+import { BEST_DIST_KEY, BEST_KEY, ESCAPE_DISTANCE, FARMER, STEP } from './config.js';
 import { createRandom } from './random.js';
 import { createAudio } from './audio.js';
-import { createWorld, EVENT_CORN, EVENT_ESCAPED, EVENT_FEATHER, EVENT_HIT, EVENT_JUMP, EVENT_OVER } from './world.js';
-import { ACTION_CONFIRM, ACTION_DOWN, ACTION_JUMP, ACTION_MUTE, ACTION_PAUSE, ACTION_UP, createInput } from './input.js';
+import { createWorld, EVENT_CORN, EVENT_ESCAPED, EVENT_FEATHER, EVENT_HIT, EVENT_JUMP, EVENT_OVER, EVENT_SLIDE, EVENT_STUMBLE } from './world.js';
+import { ACTION_CONFIRM, ACTION_JUMP, ACTION_LEFT, ACTION_MUTE, ACTION_PAUSE, ACTION_RIGHT, ACTION_SLIDE, createInput } from './input.js';
 import { createRenderer, SCREEN_CAUGHT, SCREEN_ESCAPED, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
-import { stageShot } from './shots.js';
+import { runPilot, stageShot } from './shots.js';
 
 /** The longest frame the loop catches up on; a longer stall (a hidden tab) is dropped. */
 const MAX_FRAME = 0.25;
@@ -58,11 +61,27 @@ function saveBest(value) {
   }
 }
 
+function readBestDist() {
+  try {
+    return Number.parseInt(window.localStorage.getItem(BEST_DIST_KEY) ?? '0', 10) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function saveBestDist(value) {
+  try {
+    window.localStorage.setItem(BEST_DIST_KEY, String(value));
+  } catch {
+    // Storage can be off (private windows): the best distance then lasts this visit only.
+  }
+}
+
 function runShot(name) {
   const scene = stageShot(name, world);
   let painted = 0;
   function paint() {
-    renderer.draw(world.state, scene.screen, scene.best, { muted: audio.muted }, world.jumpHeight());
+    renderer.draw(world.state, scene.screen, scene.best, { muted: audio.muted, bestDist: 0 }, world.jumpHeight());
     painted += 1;
     if (painted < 2) requestAnimationFrame(paint);
     else window.__shotReady = true;
@@ -74,6 +93,7 @@ function runGame() {
   const input = createInput(canvas);
   let screen = SCREEN_TITLE;
   let best = readBest();
+  let bestDist = readBestDist();
   let accumulator = 0;
   let last = performance.now();
   let lastLevel = 1;
@@ -94,7 +114,7 @@ function runGame() {
     audio.setPace(340);
     audio.gobble();
     audio.startMusic();
-    announce('Playing. Three lives. Reach the forest at 1500 metres.');
+    announce('Playing. Three lives. Left and right change lane, up jumps, down ducks. Reach the forest at 1200 metres.');
   }
 
   function endGame(kind) {
@@ -105,6 +125,10 @@ function runGame() {
     if (world.state.score > best) {
       best = Math.floor(world.state.score);
       saveBest(best);
+    }
+    if (world.state.distance > bestDist) {
+      bestDist = Math.floor(world.state.distance);
+      saveBestDist(bestDist);
     }
     announce(
       kind === 'escaped'
@@ -144,18 +168,29 @@ function runGame() {
       }
       return true;
     }
+    // The PLAY button on the title screen, and RUN AGAIN on the end screens.
+    if (fromPointer) {
+      if (screen === SCREEN_TITLE && inRect(point, rects.play)) {
+        startGame();
+        return true;
+      }
+      if ((screen === SCREEN_CAUGHT || screen === SCREEN_ESCAPED) && inRect(point, rects.again)) {
+        startGame();
+        return true;
+      }
+    }
     if (screen === SCREEN_TITLE || screen === SCREEN_CAUGHT || screen === SCREEN_ESCAPED) {
       if (actions & (ACTION_CONFIRM | ACTION_JUMP)) startGame();
       return true;
     }
     // In play, movement presses belong to step(): give them back untouched.
-    input.queue(actions & (ACTION_JUMP | ACTION_CONFIRM | ACTION_UP | ACTION_DOWN));
+    input.queue(actions & (ACTION_JUMP | ACTION_SLIDE | ACTION_LEFT | ACTION_RIGHT));
     return false;
   }
 
   function step() {
     if (screen === SCREEN_TITLE) {
-      world.step(STEP, { up: false, down: false, jump: false, strafe: 0 }, true);
+      world.step(STEP, { left: false, right: false, jump: false, slide: false }, true);
       return;
     }
     if (screen !== SCREEN_PLAY) return;
@@ -163,15 +198,27 @@ function runGame() {
     const cmd = {
       // Lane changes are edge-triggered: one press, one lane. Holding the key
       // does not keep hopping, which would fling Tilly across all three lanes.
-      up: Boolean(actions & ACTION_UP),
-      down: Boolean(actions & ACTION_DOWN),
+      left: Boolean(actions & ACTION_LEFT),
+      right: Boolean(actions & ACTION_RIGHT),
       jump: Boolean(actions & ACTION_JUMP),
-      strafe: input.strafe(),
+      slide: Boolean(actions & ACTION_SLIDE),
     };
+    const laneBefore = world.state.player.laneTarget;
+    const zBefore = world.jumpHeight();
     const events = world.step(STEP, cmd, false);
+    if (world.state.player.laneTarget !== laneBefore) audio.whoosh();
+    if (zBefore > 0 && world.jumpHeight() === 0) audio.land();
     if (events & EVENT_JUMP) audio.jump();
+    if (events & EVENT_SLIDE) audio.slide();
     if (events & EVENT_CORN) audio.corn();
-    if (events & EVENT_FEATHER) audio.feather();
+    if (events & EVENT_FEATHER) {
+      audio.feather();
+      audio.turbo();
+    }
+    if (events & EVENT_STUMBLE) {
+      audio.stumble();
+      announce('Stumbled! The farmer is closer.');
+    }
     if (events & EVENT_HIT) {
       audio.hit();
       announce(world.state.lives === 1 ? 'Hit. One life left. The farmer is close!' : `Hit. ${world.state.lives} lives left.`);
@@ -208,7 +255,7 @@ function runGame() {
     } else {
       accumulator = 0;
     }
-    renderer.draw(world.state, screen, best, { muted: audio.muted }, world.jumpHeight());
+    renderer.draw(world.state, screen, best, { muted: audio.muted, bestDist }, world.jumpHeight());
   }
 
   // Leaving the tab pauses a running game rather than letting the farmer catch up unseen.
@@ -231,9 +278,15 @@ function runGame() {
       endGame('caught');
     },
     forceEscaped: () => {
-      world.state.distance = 1500;
+      world.state.distance = ESCAPE_DISTANCE;
       world.state.over = 'escaped';
       endGame('escaped');
+    },
+    /** Drive the live run with the autopilot; shows the end screen if it ends. */
+    runPilot: (seconds = 90) => {
+      const result = runPilot(world, seconds);
+      if (result.over) endGame(result.over);
+      return result;
     },
   };
 

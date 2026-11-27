@@ -1,16 +1,26 @@
 // Every pixel is drawn here, in code, from scratch: the sunset farm, the night
-// forest edge, Tilly the turkey, Farmer Bram, the oven, the carving knife, the hay
-// bales and fences, the corn and feathers, and every screen. No images, no fonts
-// loaded from anywhere — just canvas paths and system fonts. (No emoji anywhere:
-// a headless or bare system font may have none, and a missing-glyph box in the
-// cover shot would sink the entry.)
+// forest edge, Tilly the turkey, Farmer Bram, the oven, the tractors, the fences,
+// the corn and Turbo Feathers, and every screen. No images, no fonts loaded from
+// anywhere — just canvas paths and system fonts. (No emoji anywhere, and no
+// geometric glyphs in small text either: a headless or bare system font may have
+// none, and a missing-glyph box in the cover shot would sink the entry. Control
+// badges use plain words, and the play buttons are plain text.)
+//
+// v2 art: a detailed turkey (layered tail fan, flapping wings, squash-and-stretch
+// on jumps and landings, a ground shadow that shrinks as she rises), eight
+// hazard kinds with clear silhouettes — Low (pumpkin, hay bale) to jump, High
+// (clothesline, low branch) to duck, Full-Lane (fence, tractor, oven) to dodge
+// by lane, mud to jump or stumble in — plus a scrolling farm-to-forest backdrop
+// (silos, swaying maple trees, pines closing in as the forest nears), dust and
+// feather trails, Turbo speed lines, and a farmer silhouette that creeps along
+// the bottom edge as the farmer closes in.
 //
 // Layout note for the title screen: the big turkey stands BELOW the subtitle,
 // never over it — her head clears the subtitle line by a good margin, and the
 // story lines clear her feet. The farmer is clamped to x >= 60 in play so he is
 // always fully in frame, looming from the left edge instead of sliding half off it.
 
-import { ESCAPE_DISTANCE, FARMER, FIELD, LANES, LIVES, PALETTE } from './config.js';
+import { ESCAPE_DISTANCE, FARMER, FIELD, LANES, LIVES, PALETTE, PLAYER, TURBO } from './config.js';
 
 export const SCREEN_TITLE = 'title';
 export const SCREEN_PLAY = 'play';
@@ -22,6 +32,10 @@ const TAU = Math.PI * 2;
 
 function lerp(a, b, t) {
   return a + (b - a) * t;
+}
+
+function clamp01(v) {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
 function mixHex(c1, c2, t) {
@@ -61,6 +75,9 @@ export function createRenderer(canvas) {
     mute: { x: 1196, y: 12, w: 68, h: 44 },
     pause: { x: 1120, y: 12, w: 68, h: 44 },
   };
+  // Set when the title / end screens draw, so clicks on them can be hit-tested.
+  let playRect = { x: -9999, y: -9999, w: 0, h: 0 };
+  let againRect = { x: -9999, y: -9999, w: 0, h: 0 };
 
   function rr(x, y, w, h, r) {
     ctx.beginPath();
@@ -138,8 +155,10 @@ export function createRenderer(canvas) {
 
   function farm(state) {
     const n = state.night;
-    // Far hills.
-    ctx.fillStyle = mixHex(PALETTE.hillFar, '#4a2c4a', n * 0.7);
+    // How close the forest is: pines creep in along the horizon as the run nears 1,200 m.
+    const forestK = clamp01((state.distance - 800) / 400);
+    // Far hills, greening as the forest nears.
+    ctx.fillStyle = mixHex(mixHex(PALETTE.hillFar, '#4a2c4a', n * 0.7), '#5a6b3a', forestK * 0.55);
     ctx.beginPath();
     ctx.moveTo(0, 470);
     for (let x = 0; x <= FIELD.width; x += 80) ctx.lineTo(x, 452 - Math.sin(x * 0.006 + 1) * 26);
@@ -147,6 +166,40 @@ export function createRenderer(canvas) {
     ctx.lineTo(0, 720);
     ctx.closePath();
     ctx.fill();
+    // Pine silhouettes on the far ridge, fading in with the forest.
+    if (forestK > 0.02) {
+      ctx.fillStyle = `rgba(30,74,30,${0.75 * forestK})`;
+      for (let i = 0; i < 14; i += 1) {
+        const px = 40 + i * 92;
+        const ph = 34 + ((i * 37) % 30);
+        const py = 452 - Math.sin(px * 0.006 + 1) * 26;
+        ctx.beginPath();
+        ctx.moveTo(px, py - ph);
+        ctx.lineTo(px + 16, py);
+        ctx.lineTo(px - 16, py);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+    // Grain silos, drifting slowly with the parallax.
+    for (let s = 0; s < 2; s += 1) {
+      const sx = 620 + s * 90 - ((state.scroll * 0.2) % 1600);
+      if (sx < -80 || sx > FIELD.width + 80) continue;
+      ctx.fillStyle = mixHex(PALETTE.silo, '#4a4e58', n * 0.6);
+      ctx.fillRect(sx, 330, 56, 130);
+      ctx.fillStyle = mixHex(PALETTE.siloTop, '#3a3e46', n * 0.6);
+      ctx.beginPath();
+      ctx.ellipse(sx + 28, 330, 28, 16, 0, Math.PI, 0);
+      ctx.fill();
+      ctx.strokeStyle = mixHex('rgba(0,0,0,0.18)', 'rgba(0,0,0,0.3)', n);
+      ctx.lineWidth = 3;
+      for (let ly = 352; ly < 450; ly += 24) {
+        ctx.beginPath();
+        ctx.moveTo(sx, ly);
+        ctx.lineTo(sx + 56, ly);
+        ctx.stroke();
+      }
+    }
     // The red barn and its windmill, drifting slowly with the parallax.
     const bx = 900 - ((state.scroll * 0.25) % 1600);
     ctx.fillStyle = mixHex(PALETTE.barn, '#3a1a20', n * 0.6);
@@ -197,6 +250,26 @@ export function createRenderer(canvas) {
       ctx.fill();
     }
     ctx.restore();
+    // Maple trees with autumn canopies, mid-parallax, swaying gently and shedding leaves.
+    for (let m = 0; m < 3; m += 1) {
+      const mx = 240 + m * 520 - ((state.scroll * 0.35) % 1600);
+      if (mx < -90 || mx > FIELD.width + 90) continue;
+      const mc = PALETTE.maple[m % 3];
+      const sway = Math.sin(state.time * 0.8 + m * 2) * 4;
+      ctx.fillStyle = mixHex('#5d3a1e', '#33241e', n * 0.6);
+      ctx.fillRect(mx - 5, 420, 10, 44);
+      ctx.fillStyle = mixHex(mc, '#6a3a2a', n * 0.5);
+      ctx.beginPath();
+      ctx.arc(mx + sway, 396, 42, 0, TAU);
+      ctx.arc(mx - 32 + sway, 414, 28, 0, TAU);
+      ctx.arc(mx + 32 + sway, 414, 28, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = mixHex(PALETTE.maple[(m + 1) % 3], '#7a3a2a', n * 0.5);
+      ctx.beginPath();
+      ctx.arc(mx - 12 + sway, 384, 18, 0, TAU);
+      ctx.arc(mx + 16 + sway, 388, 14, 0, TAU);
+      ctx.fill();
+    }
     // Near hill.
     ctx.fillStyle = mixHex(PALETTE.hillNear, '#3d2440', n * 0.7);
     ctx.beginPath();
@@ -235,7 +308,7 @@ export function createRenderer(canvas) {
       ctx.lineTo(gx + 8, gy - 14);
       ctx.stroke();
     }
-    // Fence along the back of the field.
+    // Fence along the back of the field, with perspective posts.
     ctx.fillStyle = mixHex(PALETTE.fence, '#4a3a4a', state.night * 0.6);
     for (let x = -((state.scroll * 1.0) % 90); x < FIELD.width + 90; x += 90) {
       ctx.fillRect(x, 396, 10, 34);
@@ -253,6 +326,39 @@ export function createRenderer(canvas) {
       ctx.fill();
       ctx.restore();
     }
+    // Dust puffs and loose feathers kicked up behind the turkey.
+    for (const pt of state.particles) {
+      const a = clamp01(pt.life / pt.maxLife);
+      if (pt.kind === 'dust') {
+        ctx.fillStyle = `rgba(214, 186, 140, ${0.5 * a})`;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, pt.s * (1.6 - a * 0.6), 0, TAU);
+        ctx.fill();
+      } else {
+        ctx.save();
+        ctx.translate(pt.x, pt.y);
+        ctx.rotate(pt.rot);
+        ctx.fillStyle = `rgba(255, 215, 107, ${0.9 * a})`;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 4, pt.s, 0, 0, TAU);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+    // Speed lines while the Turbo Feather sprints.
+    if (state.turboTimer > 0) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 10; i += 1) {
+        const ly = 440 + ((i * 53 + Math.floor(state.time * 900) * 7) % 260);
+        const lx = ((i * 311 - state.time * 1400) % 1500 + 1500) % 1500 - 120;
+        ctx.beginPath();
+        ctx.moveTo(lx, ly);
+        ctx.lineTo(lx + 70 + (i % 3) * 30, ly);
+        ctx.stroke();
+      }
+    }
     // Fireflies after dusk.
     if (state.night > 0.15) {
       for (const fly of state.fireflies) {
@@ -265,40 +371,71 @@ export function createRenderer(canvas) {
     }
   }
 
-  /** Tilly the turkey, mid-stride. (x, feetY) is where her feet touch the ground. */
+  /**
+   * Tilly the turkey, mid-stride. (x, feetY) is where her feet touch the ground;
+   * `jump` is her height off it. opts: big (scale), blink, ghost, sliding,
+   * landT (landing squash), vz (vertical velocity, for stretch).
+   */
   function turkey(x, feetY, runPhase, jump, opts = {}) {
     const big = opts.big || 1;
     const blink = opts.blink || false;
-    const bodyY = feetY - jump - 44 * big;
+    const sliding = opts.sliding || false;
+    const vz = opts.vz || 0;
+    // Ground shadow: shrinks and fades as she rises.
+    const shadowK = clamp01(1 - jump / 260);
+    ctx.fillStyle = `rgba(0,0,0,${0.32 * shadowK})`;
+    ctx.beginPath();
+    ctx.ellipse(x, feetY + 4, 44 * big * (0.6 + 0.4 * shadowK), 9 * big * (0.6 + 0.4 * shadowK), 0, 0, TAU);
+    ctx.fill();
+    // Squash-and-stretch: stretch while rising or falling fast, squash on landing,
+    // low and wide while sliding.
+    let sx = 1;
+    let sy = 1;
+    if (sliding) {
+      sx = 1.28;
+      sy = 0.55;
+    } else if (jump > 4) {
+      const stretch = 1 + Math.min(0.14, Math.abs(vz) / 7000);
+      sx = 2 - stretch;
+      sy = stretch;
+    } else if (opts.landT > 0) {
+      sx = 1.18;
+      sy = 0.82;
+    }
+    const bodyY = feetY - jump - (sliding ? 22 : 44) * big;
     const legSwing = Math.sin(runPhase) * (jump > 4 ? 0.35 : 1);
     ctx.save();
     ctx.translate(x, bodyY);
-    ctx.scale(big, big);
+    ctx.scale(big * sx, big * sy);
     if (opts.ghost) ctx.globalAlpha = 0.55;
-    // Fanned tail feathers.
-    for (let i = -2; i <= 2; i += 1) {
-      ctx.save();
-      ctx.rotate(i * 0.32);
-      ctx.fillStyle = PALETTE.tail[i + 2];
-      ctx.beginPath();
-      ctx.ellipse(-30, -18, 26, 10, 0, 0, TAU);
-      ctx.fill();
-      ctx.fillStyle = 'rgba(255,240,200,0.85)';
-      ctx.beginPath();
-      ctx.ellipse(-48, -18, 7, 4.5, 0, 0, TAU);
-      ctx.fill();
-      ctx.restore();
+    // Fanned tail feathers: two layered rows with eye spots.
+    for (let row = 0; row < 2; row += 1) {
+      for (let i = -2; i <= 2; i += 1) {
+        ctx.save();
+        ctx.rotate(i * 0.32);
+        ctx.fillStyle = PALETTE.tail[i + 2];
+        ctx.beginPath();
+        ctx.ellipse(-30 - row * 6, -18 + row * 8, 26 - row * 7, 10 - row * 2, 0, 0, TAU);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,240,200,0.85)';
+        ctx.beginPath();
+        ctx.ellipse(-48 - row * 6, -18 + row * 8, 7, 4.5, 0, 0, TAU);
+        ctx.fill();
+        ctx.restore();
+      }
     }
-    // Legs.
+    // Legs (tucked while sliding).
     ctx.strokeStyle = PALETTE.beak;
     ctx.lineWidth = 5;
     ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(-6, 34);
-    ctx.lineTo(-6 + legSwing * 16, 44);
-    ctx.moveTo(8, 34);
-    ctx.lineTo(8 - legSwing * 16, 44);
-    ctx.stroke();
+    if (!sliding) {
+      ctx.beginPath();
+      ctx.moveTo(-6, 34);
+      ctx.lineTo(-6 + legSwing * 16, 44);
+      ctx.moveTo(8, 34);
+      ctx.lineTo(8 - legSwing * 16, 44);
+      ctx.stroke();
+    }
     // Body.
     ctx.fillStyle = PALETTE.turkeyBody;
     ctx.beginPath();
@@ -308,13 +445,36 @@ export function createRenderer(canvas) {
     ctx.beginPath();
     ctx.ellipse(6, 12, 26, 18, 0, 0, TAU);
     ctx.fill();
-    // Wing, flapping a little as she runs.
+    // Feather scallops on the breast.
+    ctx.strokeStyle = 'rgba(107,61,34,0.55)';
+    ctx.lineWidth = 2;
+    for (let r = 0; r < 3; r += 1) {
+      ctx.beginPath();
+      ctx.arc(2 + r * 4, 6 + r * 8, 12 - r * 2, 0.3, Math.PI - 0.3);
+      ctx.stroke();
+    }
+    // Far wing (darker, behind the body) and near wing, flapping.
+    const flap = jump > 4
+      ? -0.7 + Math.sin(runPhase * 2.2) * 0.35
+      : -0.25 + Math.sin(runPhase * 1.3) * 0.22;
+    ctx.fillStyle = PALETTE.turkeyDark;
+    ctx.save();
+    ctx.translate(-10, -8);
+    ctx.rotate(0.3);
+    ctx.beginPath();
+    ctx.ellipse(-6, 0, 18, 10, -0.4, 0, TAU);
+    ctx.fill();
+    ctx.restore();
     ctx.fillStyle = PALETTE.turkeyDark;
     ctx.save();
     ctx.translate(-4, -2);
-    ctx.rotate(-0.25 + Math.sin(runPhase * 1.3) * 0.22);
+    ctx.rotate(flap);
     ctx.beginPath();
     ctx.ellipse(-6, 0, 22, 13, -0.4, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(201,141,84,0.7)';
+    ctx.beginPath();
+    ctx.ellipse(-10, 2, 12, 5, -0.4, 0, TAU);
     ctx.fill();
     ctx.restore();
     // Neck and head.
@@ -326,7 +486,11 @@ export function createRenderer(canvas) {
     ctx.beginPath();
     ctx.arc(36, -46, 14, 0, TAU);
     ctx.fill();
-    // Beak, wattle, eye.
+    // Snood over the beak, beak, wattle, eye.
+    ctx.fillStyle = PALETTE.wattle;
+    ctx.beginPath();
+    ctx.ellipse(48, -52, 3, 7, 0.4, 0, TAU);
+    ctx.fill();
     ctx.fillStyle = PALETTE.beak;
     ctx.beginPath();
     ctx.moveTo(46, -50);
@@ -344,6 +508,10 @@ export function createRenderer(canvas) {
     } else {
       ctx.beginPath();
       ctx.arc(40, -49, 3, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.9)';
+      ctx.beginPath();
+      ctx.arc(41, -50, 1.2, 0, TAU);
       ctx.fill();
     }
     ctx.restore();
@@ -424,6 +592,47 @@ export function createRenderer(canvas) {
     }
   }
 
+  /**
+   * The pursuer as a dark silhouette along the bottom edge of the track: the
+   * closer the farmer (proximity 0..1), the further right he looms.
+   */
+  function farmerSilhouette(x, feetY, runPhase) {
+    const swing = Math.sin(runPhase) * 0.9;
+    ctx.save();
+    ctx.translate(x, feetY - 40);
+    ctx.fillStyle = 'rgba(20, 10, 6, 0.85)';
+    ctx.strokeStyle = 'rgba(20, 10, 6, 0.85)';
+    // Legs.
+    ctx.lineWidth = 9;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-4, 18);
+    ctx.lineTo(-4 + swing * 16, 40);
+    ctx.moveTo(8, 18);
+    ctx.lineTo(8 - swing * 16, 40);
+    ctx.stroke();
+    // Body and head.
+    rr(-16, -10, 36, 32, 10);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(4, -24, 12, 0, TAU);
+    ctx.fill();
+    // Hat brim and the net, raised.
+    ctx.beginPath();
+    ctx.ellipse(4, -33, 18, 5, 0, 0, TAU);
+    ctx.fill();
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(14, -4);
+    ctx.lineTo(38, -14 + swing * 5);
+    ctx.stroke();
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(48, -16, 14, 0, TAU);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   function hazard(hz, state) {
     const x = hz.x;
     const top = hz.y + 28 - hz.h;
@@ -465,56 +674,159 @@ export function createRenderer(canvas) {
         ctx.ellipse(x, hz.y + 28 - 46, r, r * 0.96, 0, 0, TAU);
         ctx.stroke();
       }
+      // Loose straw sticking out.
       ctx.beginPath();
       ctx.moveTo(x - 46, hz.y - 20);
       ctx.lineTo(x - 58, hz.y - 34);
       ctx.moveTo(x + 40, hz.y - 30);
       ctx.lineTo(x + 56, hz.y - 44);
+      ctx.moveTo(x - 20, hz.y - 58);
+      ctx.lineTo(x - 30, hz.y - 72);
       ctx.stroke();
-    } else if (hz.kind === 'knife') {
-      ctx.save();
-      ctx.translate(x, hz.y + 28 - 24 + Math.sin(hz.bob) * 5);
-      ctx.rotate(Math.sin(hz.bob * 0.7) * 0.5);
-      // Spinning carving knife, blade first.
-      ctx.fillStyle = PALETTE.knifeBlade;
+    } else if (hz.kind === 'pumpkin') {
+      // A fat ridged pumpkin, low enough to jump.
+      ctx.fillStyle = PALETTE.pumpkin;
       ctx.beginPath();
-      ctx.moveTo(-56, -10);
-      ctx.lineTo(28, -12);
-      ctx.lineTo(56, 0);
-      ctx.lineTo(28, 12);
-      ctx.lineTo(-56, 10);
-      ctx.closePath();
+      ctx.ellipse(x, hz.y + 28 - 24, 36, 26, 0, 0, TAU);
       ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,0.7)';
-      ctx.fillRect(-40, -8, 52, 3);
-      ctx.fillStyle = PALETTE.knifeHandle;
-      rr(-78, -11, 26, 22, 8);
-      ctx.fill();
-      ctx.fillStyle = '#d8c49a';
+      ctx.strokeStyle = PALETTE.pumpkinDark;
+      ctx.lineWidth = 3;
+      for (const off of [-18, 0, 18]) {
+        ctx.beginPath();
+        ctx.ellipse(x + off, hz.y + 28 - 24, 8, 24, 0, 0, TAU);
+        ctx.stroke();
+      }
+      ctx.fillStyle = PALETTE.pumpkinStem;
+      ctx.fillRect(x - 3, hz.y - 52, 7, 12);
       ctx.beginPath();
-      ctx.arc(-72, 0, 3, 0, TAU);
-      ctx.arc(-60, 0, 3, 0, TAU);
+      ctx.ellipse(x + 12, hz.y - 46, 12, 5, -0.5, 0, TAU);
       ctx.fill();
-      ctx.restore();
-      text('!', x, hz.y - 62, 26, PALETTE.danger, 'center', 800);
-    } else {
-      // Fence: two posts and rails to jump.
+    } else if (hz.kind === 'clothesline') {
+      // Two posts and a sagging line of washing: duck under it.
+      const sway = Math.sin(hz.bob) * 3;
+      ctx.fillStyle = PALETTE.fenceDark;
+      ctx.fillRect(x - 60, hz.y + 28 - 118, 8, 118);
+      ctx.fillRect(x + 52, hz.y + 28 - 118, 8, 118);
+      ctx.strokeStyle = PALETTE.clothesline;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(x - 56, hz.y - 84);
+      ctx.quadraticCurveTo(x, hz.y - 66 + sway, x + 56, hz.y - 84);
+      ctx.stroke();
+      // A shirt, a sock and a towel on the line.
+      const items = [
+        { dx: -32, w: 26, h: 30, c: '#c0392b' },
+        { dx: 0, w: 12, h: 22, c: '#f2e6c8' },
+        { dx: 28, w: 24, h: 26, c: '#2e5fa3' },
+      ];
+      for (const it of items) {
+        const iy = hz.y - 78 + Math.sin(hz.bob + it.dx) * 2;
+        ctx.fillStyle = it.c;
+        ctx.fillRect(x + it.dx - it.w / 2, iy, it.w, it.h);
+        ctx.fillStyle = '#8a6b42';
+        ctx.fillRect(x + it.dx - 3, iy - 4, 6, 5);
+      }
+    } else if (hz.kind === 'branch') {
+      // A low branch with leaves: duck under it.
+      const sway = Math.sin(hz.bob * 0.8) * 4;
+      ctx.strokeStyle = PALETTE.branch;
+      ctx.lineCap = 'round';
+      ctx.lineWidth = 12;
+      ctx.beginPath();
+      ctx.moveTo(x - 58, hz.y - 96 + sway);
+      ctx.quadraticCurveTo(x, hz.y - 108 + sway, x + 58, hz.y - 92 + sway);
+      ctx.stroke();
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(x - 20, hz.y - 100 + sway);
+      ctx.lineTo(x - 34, hz.y - 122 + sway);
+      ctx.moveTo(x + 24, hz.y - 102 + sway);
+      ctx.lineTo(x + 38, hz.y - 124 + sway);
+      ctx.stroke();
+      ctx.fillStyle = PALETTE.leafGreen;
+      for (const [lx, ly, lr] of [[-30, -112, 12], [8, -118, 13], [36, -108, 11], [-8, -104, 10]]) {
+        ctx.beginPath();
+        ctx.ellipse(x + lx, hz.y + ly + sway, lr, lr * 0.6, 0.4, 0, TAU);
+        ctx.fill();
+      }
+    } else if (hz.kind === 'fence') {
+      // A tall wooden fence with a red warning flag: change lane, never jump it.
       ctx.fillStyle = PALETTE.fence;
-      ctx.fillRect(x - 42, hz.y + 28 - 58, 12, 58);
-      ctx.fillRect(x + 30, hz.y + 28 - 58, 12, 58);
+      for (const px of [-42, 0, 30]) {
+        ctx.fillRect(x + px - 6, hz.y + 28 - 96, 12, 96);
+        ctx.beginPath();
+        ctx.moveTo(x + px - 6, hz.y + 28 - 96);
+        ctx.lineTo(x + px, hz.y + 28 - 108);
+        ctx.lineTo(x + px + 6, hz.y + 28 - 96);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.fillStyle = PALETTE.fenceDark;
+      for (const ry of [-74, -44, -16]) {
+        ctx.fillRect(x - 48, hz.y + ry, 96, 9);
+      }
+      // Red flag on top: this one ends the run.
+      ctx.fillStyle = PALETTE.danger;
       ctx.beginPath();
-      ctx.moveTo(x - 48, hz.y - 14);
-      ctx.lineTo(x + 48, hz.y - 14);
-      ctx.lineTo(x + 48, hz.y - 4);
-      ctx.lineTo(x - 48, hz.y - 4);
+      ctx.moveTo(x + 30, hz.y + 28 - 108);
+      ctx.lineTo(x + 52, hz.y + 28 - 100);
+      ctx.lineTo(x + 30, hz.y + 28 - 90);
       ctx.closePath();
       ctx.fill();
+    } else if (hz.kind === 'tractor') {
+      // A farm tractor: big rear wheel, small front wheel, cabin, exhaust.
+      const bobY = Math.sin(hz.bob) * 2;
+      ctx.fillStyle = PALETTE.tractor;
+      rr(x - 62, hz.y + 28 - 96 + bobY, 116, 52, 10);
+      ctx.fill();
+      ctx.fillStyle = PALETTE.tractorDark;
+      ctx.fillRect(x - 62, hz.y + 28 - 52 + bobY, 116, 12);
+      // Cabin with window.
+      ctx.fillStyle = PALETTE.tractorDark;
+      ctx.fillRect(x - 8, hz.y + 28 - 122 + bobY, 44, 34);
+      ctx.fillStyle = '#bfe0f2';
+      ctx.fillRect(x - 2, hz.y + 28 - 116 + bobY, 32, 22);
+      // Exhaust pipe with a smoke puff.
+      ctx.fillStyle = '#3c3f4a';
+      ctx.fillRect(x + 40, hz.y + 28 - 118 + bobY, 8, 34);
+      ctx.fillStyle = 'rgba(120,120,120,0.7)';
       ctx.beginPath();
-      ctx.moveTo(x - 48, hz.y - 34);
-      ctx.lineTo(x + 48, hz.y - 34);
-      ctx.lineTo(x + 48, hz.y - 26);
-      ctx.lineTo(x - 48, hz.y - 26);
-      ctx.closePath();
+      ctx.arc(x + 44, hz.y + 28 - 128 + bobY + Math.sin(state.time * 5) * 3, 8, 0, TAU);
+      ctx.fill();
+      // Wheels.
+      for (const [wx, wr] of [[-34, 26], [44, 17]]) {
+        ctx.fillStyle = PALETTE.tractorWheel;
+        ctx.beginPath();
+        ctx.arc(x + wx, hz.y + 28 - wr + bobY, wr, 0, TAU);
+        ctx.fill();
+        ctx.fillStyle = '#8a8f98';
+        ctx.beginPath();
+        ctx.arc(x + wx, hz.y + 28 - wr + bobY, wr * 0.45, 0, TAU);
+        ctx.fill();
+      }
+      // Headlight.
+      ctx.fillStyle = '#ffe9a8';
+      ctx.beginPath();
+      ctx.arc(x + 56, hz.y + 28 - 84 + bobY, 6, 0, TAU);
+      ctx.fill();
+    } else if (hz.kind === 'mud') {
+      // A mud puddle: jump it, or stumble through it.
+      ctx.fillStyle = PALETTE.mudDark;
+      ctx.beginPath();
+      ctx.ellipse(x, hz.y + 26, 50, 11, 0, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = PALETTE.mud;
+      ctx.beginPath();
+      ctx.ellipse(x, hz.y + 24, 44, 8, 0, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = PALETTE.mudShine;
+      ctx.beginPath();
+      ctx.ellipse(x - 14, hz.y + 22, 16, 3, -0.2, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = PALETTE.mudDark;
+      ctx.beginPath();
+      ctx.arc(x + 30, hz.y + 16, 3, 0, TAU);
+      ctx.arc(x - 34, hz.y + 18, 2.5, 0, TAU);
       ctx.fill();
     }
     ctx.restore();
@@ -524,6 +836,12 @@ export function createRenderer(canvas) {
     const bobY = Math.sin(pk.bob) * 6;
     const y = pk.y - 8 + bobY;
     if (pk.kind === 'corn') {
+      // Golden corn, glowing so it reads as a prize at speed.
+      const glow = ctx.createRadialGradient(pk.x, y, 4, pk.x, y, 42);
+      glow.addColorStop(0, 'rgba(242,201,76,0.55)');
+      glow.addColorStop(1, 'rgba(242,201,76,0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(pk.x - 42, y - 42, 84, 84);
       ctx.save();
       ctx.translate(pk.x, y);
       ctx.rotate(Math.sin(pk.bob * 0.6) * 0.25);
@@ -549,6 +867,12 @@ export function createRenderer(canvas) {
       }
       ctx.restore();
     } else {
+      // Turbo Feather: bright, with sparkles — this one sprints and magnetises corn.
+      const glow = ctx.createRadialGradient(pk.x, y, 4, pk.x, y, 46);
+      glow.addColorStop(0, 'rgba(255,215,107,0.7)');
+      glow.addColorStop(1, 'rgba(255,215,107,0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(pk.x - 46, y - 46, 92, 92);
       ctx.save();
       ctx.translate(pk.x, y);
       ctx.rotate(Math.sin(pk.bob) * 0.4);
@@ -567,6 +891,12 @@ export function createRenderer(canvas) {
       ctx.lineTo(-6, -18);
       ctx.stroke();
       ctx.restore();
+      ctx.fillStyle = 'rgba(255,255,255,0.9)';
+      for (const [sx, sy] of [[-20, -18], [18, -22], [22, 10]]) {
+        ctx.beginPath();
+        ctx.arc(pk.x + sx, y + sy + Math.sin(state.time * 4 + sx) * 3, 2, 0, TAU);
+        ctx.fill();
+      }
     }
   }
 
@@ -622,7 +952,7 @@ export function createRenderer(canvas) {
   }
 
   function hud(state, best, ui) {
-    // Top bar.
+    // Top bar: score, multiplier, corn, best, lives, farmer gap, escape progress.
     ctx.fillStyle = PALETTE.panel;
     rr(12, 12, 1096, 64, 14);
     ctx.fill();
@@ -632,12 +962,20 @@ export function createRenderer(canvas) {
     ctx.stroke();
     text('SCORE', 44, 30, 15, PALETTE.muted, 'left', 800);
     text(String(Math.floor(state.score)), 44, 58, 26, PALETTE.text, 'left', 800);
-    text('DISTANCE', 218, 30, 15, PALETTE.muted, 'left', 800);
-    text(`${Math.floor(state.distance)} m`, 218, 58, 26, PALETTE.text, 'left', 800);
-    text('BEST', 400, 30, 15, PALETTE.muted, 'left', 800);
-    text(String(Math.floor(best)), 400, 58, 26, PALETTE.text, 'left', 800);
-    hearts(520, 46, state.lives);
-    text('LIVES', 520, 26, 13, PALETTE.muted, 'left', 800);
+    // Multiplier: grows with corn and clean dodges, resets on a major hit.
+    text('MULT', 200, 30, 15, PALETTE.muted, 'left', 800);
+    text(`x${state.multiplier.toFixed(1)}`, 200, 58, 26, state.multiplier > 1 ? PALETTE.good : PALETTE.text, 'left', 800);
+    // Corn counter.
+    text('CORN', 296, 30, 15, PALETTE.muted, 'left', 800);
+    ctx.fillStyle = PALETTE.corn;
+    ctx.beginPath();
+    ctx.ellipse(306, 56, 7, 10, 0, 0, TAU);
+    ctx.fill();
+    text(String(state.cornEaten), 320, 58, 26, PALETTE.text, 'left', 800);
+    text('BEST', 396, 30, 15, PALETTE.muted, 'left', 800);
+    text(String(Math.floor(best)), 396, 58, 26, PALETTE.text, 'left', 800);
+    hearts(516, 46, state.lives);
+    text('LIVES', 516, 26, 13, PALETTE.muted, 'left', 800);
     // Farmer gap: how close Bram is.
     const gapK = Math.max(0, Math.min(1, state.farmerGap / FARMER.startGap));
     text('FARMER', 660, 30, 15, gapK < 0.35 ? PALETTE.danger : PALETTE.muted, 'left', 800);
@@ -648,8 +986,8 @@ export function createRenderer(canvas) {
     rr(660, 42, 150 * gapK, 14, 7);
     ctx.fill();
     text(gapK < 0.35 ? 'CLOSE!' : `${Math.floor(state.farmerGap)} m behind`, 660, 68, 13, PALETTE.text, 'left', 700);
-    // Escape progress: the forest at the far end.
-    text('ESCAPE', 850, 30, 15, PALETTE.muted, 'left', 800);
+    // Escape progress: the forest at the far end, with a tick for the best run.
+    text('ESCAPE TO FOREST', 850, 30, 15, PALETTE.muted, 'left', 800);
     ctx.fillStyle = 'rgba(255,255,255,0.18)';
     rr(850, 42, 200, 14, 7);
     ctx.fill();
@@ -657,6 +995,17 @@ export function createRenderer(canvas) {
     ctx.fillStyle = PALETTE.good;
     rr(850, 42, 200 * prog, 14, 7);
     ctx.fill();
+    const bestDist = ui.bestDist || 0;
+    if (bestDist > 0) {
+      const bx = 850 + 200 * Math.max(0, Math.min(1, bestDist / ESCAPE_DISTANCE));
+      ctx.fillStyle = '#ffd76b';
+      ctx.beginPath();
+      ctx.moveTo(bx, 38);
+      ctx.lineTo(bx + 5, 48);
+      ctx.lineTo(bx - 5, 48);
+      ctx.closePath();
+      ctx.fill();
+    }
     ctx.fillStyle = '#2e6b2e';
     ctx.beginPath();
     ctx.moveTo(1062, 30);
@@ -667,6 +1016,13 @@ export function createRenderer(canvas) {
     ctx.fillStyle = '#5d3a1e';
     ctx.fillRect(1059, 52, 6, 8);
     text(`${Math.floor(state.distance)}/${ESCAPE_DISTANCE} m`, 850, 68, 13, PALETTE.text, 'left', 700);
+    // Turbo indicator while a Turbo Feather lasts.
+    if (state.turboTimer > 0) {
+      ctx.fillStyle = 'rgba(255,215,107,0.9)';
+      rr(12, 84, 150, 30, 10);
+      ctx.fill();
+      text(`TURBO ${state.turboTimer.toFixed(1)}s`, 87, 100, 16, '#3a2408', 'center', 800);
+    }
     // Mute and pause buttons.
     for (const [key, b] of Object.entries(buttons)) {
       ctx.fillStyle = 'rgba(24,14,6,0.78)';
@@ -691,22 +1047,80 @@ export function createRenderer(canvas) {
     ctx.stroke();
   }
 
-  function drawTitle(state, best) {
-    panel(290, 90, 700, 546);
-    text('~  GOBBLE RUN  ~', 640, 146, 56, PALETTE.text, 'center', 800);
-    text('THE GREAT TURKEY ESCAPE', 640, 194, 24, PALETTE.panelEdge, 'center', 800);
-    // Tilly stands well below the subtitle: her head clears it by ~35 px.
-    turkey(640, 372, state.time * 6, 0, { big: 1.25 });
-    text('Thanksgiving is coming, and Tilly the turkey', 640, 442, 21, PALETTE.text);
-    text('is on the menu. Run, dodge the oven and the', 640, 470, 21, PALETTE.text);
-    text('carving knife, grab corn — and reach the forest!', 640, 498, 21, PALETTE.text);
-    text('UP / DOWN  change lane      SPACE / CLICK  jump', 640, 536, 20, PALETTE.muted, 'center', 700);
-    text('LEFT / RIGHT  shuffle      P  pause      M  mute', 640, 562, 20, PALETTE.muted, 'center', 700);
-    if (best > 0) text(`BEST SCORE  ${Math.floor(best)}`, 640, 590, 20, PALETTE.good, 'center', 800);
+  /** A control badge: a key chip and its action, drawn as one rounded chip. */
+  function badge(cx, y, key, label) {
+    const w = 30 + key.length * 11 + 12 + label.length * 9;
+    const x = cx - w / 2;
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    rr(x, y - 17, w, 34, 10);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(242,201,76,0.7)';
+    ctx.lineWidth = 1.5;
+    rr(x, y - 17, w, 34, 10);
+    ctx.stroke();
+    ctx.fillStyle = '#ffd76b';
+    rr(x + 8, y - 11, 30 + key.length * 11 - 12, 22, 6);
+    ctx.fill();
+    text(key, x + 8 + (30 + key.length * 11 - 12) / 2, y + 1, 15, '#3a2408', 'center', 800);
+    text(label, x + 8 + (30 + key.length * 11 - 12) + 8, y + 1, 16, PALETTE.text, 'left', 700);
+  }
+
+  function bigButton(rect, label, pulse) {
+    ctx.fillStyle = pulse ? '#ffcf4d' : '#f2c94c';
+    rr(rect.x, rect.y, rect.w, rect.h, 16);
+    ctx.fill();
+    ctx.strokeStyle = '#fff3c4';
+    ctx.lineWidth = 3;
+    rr(rect.x, rect.y, rect.w, rect.h, 16);
+    ctx.stroke();
+    text(label, rect.x + rect.w / 2, rect.y + rect.h / 2 + 1, 26, '#3a2408', 'center', 800);
+  }
+
+  /** A small golden corn cob, used as decoration beside the title. */
+  function miniCorn(cx, cy, s) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(-0.25);
+    ctx.fillStyle = PALETTE.corn;
+    rr(-7 * s, -12 * s, 14 * s, 20 * s, 7 * s);
+    ctx.fill();
+    ctx.fillStyle = PALETTE.cornHusk;
+    ctx.beginPath();
+    ctx.moveTo(-7 * s, 4 * s);
+    ctx.lineTo(-11 * s, 14 * s);
+    ctx.lineTo(-2 * s, 10 * s);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(7 * s, 4 * s);
+    ctx.lineTo(11 * s, 14 * s);
+    ctx.lineTo(2 * s, 10 * s);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawTitle(state, best, bestDist) {
+    playRect = { x: 520, y: 556, w: 240, h: 52 };
+    panel(290, 80, 700, 560);
+    text('~  GOBBLE RUN  ~', 640, 136, 56, PALETTE.text, 'center', 800);
+    text('THE GREAT TURKEY ESCAPE', 640, 182, 24, PALETTE.panelEdge, 'center', 800);
+    miniCorn(352, 182, 1);
+    miniCorn(928, 182, 1);
+    if (best > 0 || bestDist > 0) {
+      text(`BEST SCORE  ${Math.floor(best)}      BEST DISTANCE  ${Math.floor(bestDist)} m`, 640, 214, 18, PALETTE.good, 'center', 800);
+    }
+    // Tilly idles below the subtitle, bobbing with her tail fanned.
+    turkey(640, 350, state.time * 6, Math.abs(Math.sin(state.time * 2)) * 10, { big: 1.25, blink: Math.floor(state.time * 0.7) % 5 === 0 });
+    text('Thanksgiving is coming, and Tilly the turkey', 640, 428, 21, PALETTE.text);
+    text('is on the menu. Jump the pumpkins, duck the', 640, 456, 21, PALETTE.text);
+    text('clotheslines, dodge the fences — reach the forest!', 640, 484, 21, PALETTE.text);
+    badge(400, 522, 'LEFT RIGHT', 'LANE');
+    badge(640, 522, 'UP / SPACE', 'JUMP');
+    badge(880, 522, 'DOWN', 'DUCK');
     const pulse = 0.6 + 0.4 * Math.sin(state.time * 4);
-    ctx.globalAlpha = pulse;
-    text('PRESS SPACE OR CLICK TO START', 640, 616, 22, '#ffd76b', 'center', 800);
-    ctx.globalAlpha = 1;
+    bigButton(playRect, 'PLAY', pulse > 0.85);
+    text('or press SPACE / click anywhere', 640, 626, 16, PALETTE.muted, 'center', 700);
   }
 
   function drawPaused(state, best) {
@@ -719,31 +1133,116 @@ export function createRenderer(canvas) {
     text(`Score ${Math.floor(state.score)}  •  ${Math.floor(state.distance)} m`, 640, 424, 18, PALETTE.muted);
   }
 
+  /** A five-pointed star, for the dizzy stars over a caught turkey. */
+  function star(cx, cy, r, color) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    for (let i = 0; i < 10; i += 1) {
+      const ang = (i * Math.PI) / 5 - Math.PI / 2;
+      const rad = i % 2 === 0 ? r : r * 0.45;
+      const px = cx + Math.cos(ang) * rad;
+      const py = cy + Math.sin(ang) * rad;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+
   function drawCaught(state, best) {
-    ctx.fillStyle = 'rgba(20,4,2,0.6)';
+    againRect = { x: 520, y: 540, w: 240, h: 52 };
+    // Spotlight vignette: dark edges, a lit circle on the turkey.
+    const vig = ctx.createRadialGradient(640, 400, 90, 640, 400, 620);
+    vig.addColorStop(0, 'rgba(20,4,2,0.15)');
+    vig.addColorStop(0.55, 'rgba(20,4,2,0.55)');
+    vig.addColorStop(1, 'rgba(8,2,0,0.88)');
+    ctx.fillStyle = vig;
     ctx.fillRect(0, 0, FIELD.width, FIELD.height);
-    panel(240, 110, 800, 500);
+    panel(240, 110, 800, 516);
     text('CAUGHT!', 640, 168, 64, PALETTE.danger, 'center', 800);
     text('Farmer Bram got you — Thanksgiving dinner is served…', 640, 222, 23, PALETTE.text);
     // Bram, proudly holding the (unharmed, indignant) turkey. Silent: no chase
     // warning on an end screen.
     farmer(500, 430, 0, 0, true);
     turkey(620, 430, 0, 0, { big: 0.9 });
+    // The dinner net tangled over her, and dizzy stars circling her head.
+    ctx.strokeStyle = 'rgba(240,230,200,0.9)';
+    ctx.lineWidth = 2;
+    ctx.save();
+    ctx.translate(620, 386);
+    for (let i = -2; i <= 2; i += 1) {
+      ctx.beginPath();
+      ctx.moveTo(-52, i * 16);
+      ctx.lineTo(52, i * 16 + 10);
+      ctx.moveTo(i * 20, -44);
+      ctx.lineTo(i * 20 + 8, 44);
+      ctx.stroke();
+    }
+    ctx.restore();
+    for (let i = 0; i < 3; i += 1) {
+      const ang = state.time * 1.6 + (i * TAU) / 3;
+      star(620 + Math.cos(ang) * 52, 330 + Math.sin(ang) * 14, 9, '#ffd76b');
+    }
     text('Tilly gave a final gobble and plotted her next escape.', 640, 486, 19, PALETTE.muted);
-    text(`SCORE  ${Math.floor(state.score)}      DISTANCE  ${Math.floor(state.distance)} m      BEST  ${Math.floor(best)}`, 640, 528, 21, PALETTE.text, 'center', 800);
-    const pulse = 0.6 + 0.4 * Math.sin(state.time * 4);
-    ctx.globalAlpha = pulse;
-    text('PRESS SPACE OR CLICK TO RUN AGAIN', 640, 572, 24, '#ffd76b', 'center', 800);
-    ctx.globalAlpha = 1;
+    text(`DISTANCE  ${Math.floor(state.distance)} m      CORN  ${state.cornEaten}      SCORE  ${Math.floor(state.score)}      BEST  ${Math.floor(best)}`, 640, 518, 20, PALETTE.text, 'center', 800);
+    bigButton(againRect, 'RUN AGAIN', false);
+    text('or press SPACE', 640, 606, 16, PALETTE.muted, 'center', 700);
+  }
+
+  function rankTitle(score) {
+    if (score >= 20000) return 'GOBBLE LEGEND';
+    if (score >= 12000) return 'FOREST HERO';
+    if (score >= 8000) return 'BRAVE BIRD';
+    return 'LUCKY TURKEY';
   }
 
   function drawEscaped(state, best) {
+    againRect = { x: 520, y: 540, w: 240, h: 52 };
+    // A woodland clearing: deep green, pines closing in.
     ctx.fillStyle = 'rgba(4,20,8,0.45)';
     ctx.fillRect(0, 0, FIELD.width, FIELD.height);
-    panel(240, 110, 800, 500);
+    for (const tx of [180, 260, 1020, 1100]) {
+      ctx.fillStyle = PALETTE.pineDark;
+      ctx.beginPath();
+      ctx.moveTo(tx, 180);
+      ctx.lineTo(tx + 60, 420);
+      ctx.lineTo(tx - 60, 420);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#5d3a1e';
+      ctx.fillRect(tx - 8, 420, 16, 34);
+    }
+    panel(240, 110, 800, 516);
     text('ESCAPED!', 640, 168, 64, PALETTE.good, 'center', 800);
     text('Tilly burst through the pine forest — no dinner today!', 640, 222, 23, PALETTE.text);
-    turkey(640, 400, state.time * 6, Math.abs(Math.sin(state.time * 3)) * 26, { big: 1.4 });
+    // The wooden sanctuary sign.
+    ctx.fillStyle = PALETTE.signDark;
+    ctx.fillRect(300, 250, 12, 90);
+    ctx.fillRect(968, 250, 12, 90);
+    ctx.fillStyle = PALETTE.signWood;
+    rr(280, 240, 720, 56, 10);
+    ctx.fill();
+    ctx.strokeStyle = PALETTE.signDark;
+    ctx.lineWidth = 3;
+    rr(280, 240, 720, 56, 10);
+    ctx.stroke();
+    text('-  SANCTUARY REACHED  -', 640, 269, 28, '#fff3c4', 'center', 800);
+    // A celebratory feather burst around the turkey.
+    for (let i = 0; i < 12; i += 1) {
+      const ang = (i * TAU) / 12 + state.time * 0.5;
+      const r = 90 + 26 * Math.sin(state.time * 2 + i);
+      const fx = 640 + Math.cos(ang) * r;
+      const fy = 380 + Math.sin(ang) * r * 0.7;
+      ctx.save();
+      ctx.translate(fx, fy);
+      ctx.rotate(ang);
+      ctx.fillStyle = `rgba(255, 215, 107, ${0.75 + 0.25 * Math.sin(state.time * 3 + i)})`;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 5, 13, 0, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+    }
+    turkey(640, 430, state.time * 6, Math.abs(Math.sin(state.time * 3)) * 26, { big: 1.4 });
     // Pine trees of freedom.
     for (const tx of [330, 390, 890, 950]) {
       ctx.fillStyle = '#2e6b2e';
@@ -756,11 +1255,10 @@ export function createRenderer(canvas) {
       ctx.fillStyle = '#5d3a1e';
       ctx.fillRect(tx - 5, 420, 10, 22);
     }
-    text(`SCORE  ${Math.floor(state.score)}      DISTANCE  ${Math.floor(state.distance)} m      BEST  ${Math.floor(best)}`, 640, 528, 21, PALETTE.text, 'center', 800);
-    const pulse = 0.6 + 0.4 * Math.sin(state.time * 4);
-    ctx.globalAlpha = pulse;
-    text('PRESS SPACE OR CLICK TO RUN AGAIN', 640, 572, 24, '#ffd76b', 'center', 800);
-    ctx.globalAlpha = 1;
+    text(`FINAL SCORE  ${Math.floor(state.score)}      RANK  ${rankTitle(state.score)}`, 640, 486, 22, PALETTE.good, 'center', 800);
+    text(`DISTANCE  ${Math.floor(state.distance)} m      CORN  ${state.cornEaten}      BEST  ${Math.floor(best)}`, 640, 516, 20, PALETTE.text, 'center', 800);
+    bigButton(againRect, 'RUN AGAIN', false);
+    text('or press SPACE', 640, 606, 16, PALETTE.muted, 'center', 700);
   }
 
   function draw(state, screen, best, ui, jumpHeight) {
@@ -772,10 +1270,17 @@ export function createRenderer(canvas) {
     sky(state);
     farm(state);
     ground(state);
-    // The world, in play order: pickups, hazards, farmer, turkey.
+    // The world, in play order: pickups, hazards, pursuer silhouette, farmer, turkey.
     for (const pk of state.pickups) pickup(pk, state);
     for (const hz of state.hazards) hazard(hz, state);
-    if (screen !== SCREEN_TITLE) {
+    if (screen === SCREEN_PLAY && state.farmerProximity > 0.12) {
+      // The pursuer creeps along the bottom edge as he closes in.
+      const silX = lerp(30, 330, state.farmerProximity);
+      farmerSilhouette(silX, 706, state.player.runPhase);
+    }
+    // The farmer belongs to the live run only: the end screens draw their own
+    // farmer (caught) or none at all (escaped — he lost).
+    if (screen === SCREEN_PLAY || screen === SCREEN_PAUSED) {
       // The farmer closes in as the gap shrinks, but never slides half off the
       // left edge: x stays >= 60, so he is always fully readable.
       const farmerX = Math.max(60, 150 - state.farmerGap * 3.5);
@@ -783,11 +1288,21 @@ export function createRenderer(canvas) {
     }
     const p = state.player;
     const blink = Math.floor(state.time * 0.7) % 5 === 0;
-    if (!(p.invuln > 0 && Math.floor(state.time * 12) % 2 === 0)) {
-      turkey(p.x, p.y + 28, p.runPhase, jumpHeight, { blink });
+    // The world turkey is drawn only on the live run: the title and the end
+    // screens draw their own turkey in the panel, so a second one must not
+    // poke out from behind it.
+    if (screen === SCREEN_PLAY || screen === SCREEN_PAUSED) {
+      if (!(p.invuln > 0 && Math.floor(state.time * 12) % 2 === 0)) {
+        turkey(p.x, p.y + 28, p.runPhase, jumpHeight, {
+          blink,
+          sliding: p.slideT >= 0,
+          landT: p.landT,
+          vz: p.vz,
+        });
+      }
     }
     if (screen === SCREEN_PLAY || screen === SCREEN_PAUSED) hud(state, best, ui);
-    if (screen === SCREEN_TITLE) drawTitle(state, best);
+    if (screen === SCREEN_TITLE) drawTitle(state, best, ui.bestDist || 0);
     else if (screen === SCREEN_PAUSED) drawPaused(state, best);
     else if (screen === SCREEN_CAUGHT) drawCaught(state, best);
     else if (screen === SCREEN_ESCAPED) drawEscaped(state, best);
@@ -797,7 +1312,12 @@ export function createRenderer(canvas) {
     draw,
     /** On-screen buttons, in canvas CSS pixels, for the loop's hit test. */
     buttonRects() {
-      return { mute: toCssRect(buttons.mute), pause: toCssRect(buttons.pause) };
+      return {
+        mute: toCssRect(buttons.mute),
+        pause: toCssRect(buttons.pause),
+        play: toCssRect(playRect),
+        again: toCssRect(againRect),
+      };
     },
   };
 }

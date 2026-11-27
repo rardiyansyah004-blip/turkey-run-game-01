@@ -11,7 +11,9 @@
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 //
 // The screenshots in screenshots/ are real renders of the game, staged with
-// ?shot=start|play|caught|escaped|night (see shots.json and game/src/shots.js).
+// ?shot=start|play|caught|escaped (see shots.json and game/src/shots.js).
+// v2: the four shots are start / action-chase / caught / escaped; the escape is
+// 1,200 m and the organic win is proven by the play-test's autopilot run.
 
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

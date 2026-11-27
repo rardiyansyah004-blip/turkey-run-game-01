@@ -1,13 +1,18 @@
-// Gobble Run — every tuning number and colour in one place. The playfield is a fixed
-// 1280x720 logical area; the renderer scales it to the window, so no rule below depends
-// on the screen size. Tilly the turkey runs left to right through three lanes while
-// Farmer Bram chases from behind; reach ESCAPE_DISTANCE metres and the forest is safe.
+// Gobble Run v2 — every tuning number and colour in one place. The playfield is a
+// fixed 1280x720 logical area; the renderer scales it to the window, so no rule
+// below depends on the screen size. Tilly the turkey runs left to right through
+// three lanes while Farmer Bram chases from behind; reach ESCAPE_DISTANCE metres
+// and the forest is safe.
 //
-// The chase, in numbers: Tilly starts FARMER.startGap metres ahead. Every hit costs
-// a heart and FARMER.hitClose metres of gap; the farmer also creeps FARMER.creep
-// metres closer each second, so a run that grabs no corn is doomed even without a
-// hit. Each corn cob buys FARMER.cornOpen metres back. Three hits, or an empty gap,
-// and the run ends caught.
+// v2 changes the chase to a sprint: the escape is 1,200 m at a much faster scroll,
+// so a clean run lasts about 40 seconds and the ESCAPED ending is reachable
+// without debug forcing. Controls are now Left/Right = lane, Up/Space = jump,
+// Down/S = duck/slide. Hazards fall into four families — Low (jump it), High
+// (duck it), Full-Lane (change lane or die) and ground mud (jump it, or stumble)
+// — and three severities: a stumble only pulls the farmer closer, a major hit
+// costs a heart, and a fence, tractor or the oven ends the run on the spot.
+// Speed tops out at 36 m/s: fast enough for a ~40 s escape, slow enough that a
+// hazard stays visible for about two thirds of a second before it arrives.
 
 export const FIELD = { width: 1280, height: 720, groundY: 600 };
 
@@ -20,45 +25,66 @@ export const LANES = [470, 560, 650];
 export const PLAYER = {
   width: 86,
   height: 92,
-  /** Seconds a jump lasts, and how high the turkey rises at its peak. */
-  jumpTime: 0.62,
-  jumpHeight: 150,
+  /** Jump physics: an upward kick and gravity. Apex ~150 px, air time ~0.62 s. */
+  jumpVz: 970,
+  gravity: 3100,
+  /** How high a jump must be to clear a Low hazard, and a mud puddle. */
+  jumpClearLow: 34,
+  jumpClearMud: 20,
+  /** Seconds a duck/slide lasts, and how tall the turkey is while sliding. */
+  slideTime: 0.55,
+  slideHeight: 46,
   /** Seconds of mercy after a hit before the next hit can land. */
   invulnerable: 1.6,
+  /** Shorter mercy after a mere stumble. */
+  stumbleInvuln: 1.0,
 };
 
-/** The farmer never catches Tilly while she keeps moving: his gap only closes on hits. */
+/** The farmer never catches Tilly while she keeps moving: his gap only closes on
+ *  hits and stumbles. Corn buys it back; a Turbo Feather buys speed and a magnet. */
 export const FARMER = {
   /** Gap in metres when a run starts; 0 means caught. */
   startGap: 26,
-  /** Metres the gap closes when a hazard hits. */
+  /** Metres the gap closes on a major hit. */
   hitClose: 9,
+  /** Metres the gap closes on a stumble (mud or pumpkin). */
+  stumbleClose: 5,
   /** Metres the gap opens per corn cob grabbed. */
   cornOpen: 1.5,
   /** Metres per second the farmer gains just by keeping at it. */
   creep: 0.06,
+  /** The widest the gap ever gets (corn can push past the start gap). */
+  maxGap: 40,
   /** Below this gap the HUD turns red and the farmer is drawn in a hurry. */
   closeGap: 12,
 };
 
 export const LIVES = 3;
 
-/** Metres to the forest: reaching them ends the run ESCAPED. */
-export const ESCAPE_DISTANCE = 1500;
+/** Metres to the forest: reaching them ends the run ESCAPED (about 40 s at v2 speeds). */
+export const ESCAPE_DISTANCE = 1200;
 
 /** World scroll speed in metres per second, ramping with distance. */
-export const SPEED = { start: 9, perMetre: 0.004, max: 19 };
+export const SPEED = { start: 20, perMetre: 0.012, max: 36 };
 
-/** Hazards: tall ones (oven, hay bale) must be dodged by changing lane; low ones
- *  (carving knife, fence) can be jumped over as well as dodged. */
+/**
+ * Hazards. cat: 'low' = jump over it; 'high' = duck under it; 'full' = it spans
+ * the whole lane, change lane or die; 'ground' = flat on the track, jump it or
+ * stumble. severity: 'minor' = stumble only; 'major' = a heart + gap; 'fatal' =
+ * caught on the spot. weight: how often this kind is picked (sums to 1).
+ */
 export const HAZARD = {
-  oven: { w: 96, h: 128, tall: true, points: 15 },
-  hay: { w: 92, h: 104, tall: true, points: 15 },
-  knife: { w: 110, h: 46, tall: false, points: 20 },
-  fence: { w: 84, h: 58, tall: false, points: 20 },
+  pumpkin: { w: 72, h: 54, cat: 'low', severity: 'minor', points: 20, weight: 0.16 },
+  hay: { w: 92, h: 104, cat: 'low', severity: 'major', points: 20, weight: 0.14 },
+  clothesline: { w: 120, h: 118, cat: 'high', severity: 'major', points: 25, weight: 0.12 },
+  branch: { w: 110, h: 108, cat: 'high', severity: 'major', points: 25, weight: 0.12 },
+  fence: { w: 88, h: 96, cat: 'full', severity: 'fatal', points: 30, weight: 0.13 },
+  tractor: { w: 132, h: 122, cat: 'full', severity: 'fatal', points: 30, weight: 0.09 },
+  oven: { w: 96, h: 128, cat: 'full', severity: 'fatal', points: 30, weight: 0.08 },
+  mud: { w: 96, h: 22, cat: 'ground', severity: 'minor', points: 10, weight: 0.16 },
   /** Seconds between spawns at the start, shrinking as the run gets faster. */
   interval: 1.15,
-  intervalMin: 0.5,
+  intervalMin: 0.55,
   intervalPerMetre: 0.00045,
   /** A spawned hazard is never closer than this to the previous one, in metres. */
   minGapMetres: 7,
@@ -71,6 +97,12 @@ export const PICKUP = {
   interval: 1.5,
   intervalMin: 0.9,
 };
+
+/** The Turbo Feather: a sprint and a corn magnet, for a few seconds. */
+export const TURBO = { duration: 3, speedMult: 1.35, magnetRadius: 240 };
+
+/** Score multiplier: corn and clean dodges build it, a major hit resets it. */
+export const MULTIPLIER = { perCorn: 0.1, perDodge: 0.05, max: 3.0 };
 
 /** Seconds of play per difficulty step; spawn rates and speed stop growing there. */
 export const LEVEL = { seconds: 14, max: 10 };
@@ -112,11 +144,29 @@ export const PALETTE = {
   oven: '#3c3f4a',
   ovenHot: '#ff5a2a',
   ovenFlame: ['#ffd23e', '#ff8a2a', '#ff4d2a'],
-  knifeBlade: '#dfe6ee',
-  knifeHandle: '#5b3a1e',
   hay: '#e8c25a',
   hayDark: '#c9a13a',
   fence: '#8a6b42',
+  fenceDark: '#6b4a2e',
+  pumpkin: '#e07820',
+  pumpkinDark: '#b85c14',
+  pumpkinStem: '#4a6b2a',
+  tractor: '#3f7a3a',
+  tractorDark: '#2c5a28',
+  tractorWheel: '#22201e',
+  branch: '#6b4a2e',
+  leafGreen: '#4a7a2e',
+  clothesline: '#e8e0d0',
+  mud: '#6b4a2e',
+  mudDark: '#54371f',
+  mudShine: 'rgba(255,240,200,0.35)',
+  silo: '#c8ccd4',
+  siloTop: '#9aa0aa',
+  maple: ['#d2691e', '#c96a2e', '#e8a33c'],
+  pine: '#2e6b2e',
+  pineDark: '#1e4a1e',
+  signWood: '#8a6b42',
+  signDark: '#6b4a2e',
   corn: '#f2c94c',
   cornHusk: '#5d8a38',
   feather: '#ffd76b',
@@ -132,3 +182,5 @@ export const FONT = '"Trebuchet MS", "Segoe UI", system-ui, sans-serif';
 
 /** Where the best score is kept between visits (this browser only). */
 export const BEST_KEY = 'gobble-run.best';
+/** Where the best distance reached is kept. */
+export const BEST_DIST_KEY = 'gobble-run.bestDist';

@@ -1,71 +1,59 @@
-// Keyboard, mouse and touch input. Held keys steer between lanes; one-shot presses
-// (jump, start/restart, pause, mute) are queued as bit flags and taken once by the
-// loop, so a press between two frames is never lost and never counted twice. Clicks
-// and taps on the canvas jump while running, and start or restart on the title and
-// end screens; the on-screen pause and mute buttons are hit-tested by the loop,
-// which asks takePointer() whether the latest presses came from a pointer at all —
-// a keyboard Space must never mute just because the mouse happens to rest on the
-// mute button.
+// Keyboard, mouse and touch input. All moves are one-shot presses, queued as bit
+// flags and taken once by the loop, so a press between two frames is never lost
+// and never counted twice. The v2 controls: Left/Right (or A/D) change lane,
+// Up/W/Space jumps, Down/S ducks/slides, Enter confirms, P pauses, M mutes.
+// A tap on the canvas jumps while running and starts or restarts on the title
+// and end screens; swipes steer (left/right lane, up jump, down duck). A tap is
+// only fired on pointer-up, after the gesture is known to be a tap — otherwise
+// a swipe down to duck would also queue the jump from pointer-down, and the
+// turkey would jump instead of sliding. The on-screen pause and mute buttons
+// are hit-tested by the loop, which asks takePointer() whether the latest
+// presses came from a pointer at all — a keyboard Space must never mute just
+// because the mouse happens to rest on the mute button.
 
 export const ACTION_CONFIRM = 1;
 export const ACTION_PAUSE = 2;
 export const ACTION_JUMP = 4;
 export const ACTION_MUTE = 8;
-export const ACTION_UP = 16;
-export const ACTION_DOWN = 32;
+export const ACTION_LEFT = 16;
+export const ACTION_RIGHT = 32;
+export const ACTION_SLIDE = 64;
 
-const UP = new Set(['ArrowUp', 'KeyW']);
-const DOWN = new Set(['ArrowDown', 'KeyS']);
-const LEFT = new Set(['ArrowLeft', 'KeyA']);
-const RIGHT = new Set(['ArrowRight', 'KeyD']);
-const CONFIRM = new Set(['Enter']);
-const JUMP = new Set(['Space']);
-const PAUSE = new Set(['KeyP', 'Escape']);
-const MUTE = new Set(['KeyM']);
+const JUMP_KEYS = new Set(['ArrowUp', 'KeyW', 'Space']);
+const SLIDE_KEYS = new Set(['ArrowDown', 'KeyS']);
+const LEFT_KEYS = new Set(['ArrowLeft', 'KeyA']);
+const RIGHT_KEYS = new Set(['ArrowRight', 'KeyD']);
+const CONFIRM_KEYS = new Set(['Enter']);
+const PAUSE_KEYS = new Set(['KeyP', 'Escape']);
+const MUTE_KEYS = new Set(['KeyM']);
+
+/** Pixels a pointer must travel to count as a swipe rather than a tap. */
+const SWIPE_PX = 50;
+/** A press longer than this is a hold, not a tap, and jumps nothing. */
+const TAP_MS = 400;
 
 export function createInput(canvas) {
-  let up = false;
-  let down = false;
-  let left = false;
-  let right = false;
   let actions = 0;
   /** True when a pointer press contributed to the actions waiting to be taken. */
   let pointerDown = false;
   /** Last pointer position in canvas CSS pixels, for button hit tests. */
   let pointer = { x: -1, y: -1 };
+  /** Where the current pointer gesture started, for swipe detection. */
+  let gestureStart = null;
+  let gestureTime = 0;
+  let gestureFired = { left: false, right: false, up: false, down: false };
 
   window.addEventListener('keydown', (event) => {
-    if (UP.has(event.code)) {
-      up = true;
-      if (!event.repeat) actions |= ACTION_UP;
-    } else if (DOWN.has(event.code)) {
-      down = true;
-      if (!event.repeat) actions |= ACTION_DOWN;
-    } else if (LEFT.has(event.code)) left = true;
-    else if (RIGHT.has(event.code)) right = true;
-    else if (JUMP.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_JUMP;
-    } else if (CONFIRM.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_CONFIRM;
-    } else if (PAUSE.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_PAUSE;
-    } else if (MUTE.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_MUTE;
-    } else return;
+    if (event.repeat) return;
+    if (JUMP_KEYS.has(event.code)) actions |= ACTION_JUMP;
+    else if (SLIDE_KEYS.has(event.code)) actions |= ACTION_SLIDE;
+    else if (LEFT_KEYS.has(event.code)) actions |= ACTION_LEFT;
+    else if (RIGHT_KEYS.has(event.code)) actions |= ACTION_RIGHT;
+    else if (CONFIRM_KEYS.has(event.code)) actions |= ACTION_CONFIRM;
+    else if (PAUSE_KEYS.has(event.code)) actions |= ACTION_PAUSE;
+    else if (MUTE_KEYS.has(event.code)) actions |= ACTION_MUTE;
+    else return;
     event.preventDefault();
-  });
-  window.addEventListener('keyup', (event) => {
-    if (UP.has(event.code)) up = false;
-    else if (DOWN.has(event.code)) down = false;
-    else if (LEFT.has(event.code)) left = false;
-    else if (RIGHT.has(event.code)) right = false;
-  });
-  // A key released while the tab is hidden never sends keyup: let go on blur.
-  window.addEventListener('blur', () => {
-    up = false;
-    down = false;
-    left = false;
-    right = false;
   });
 
   function canvasPoint(event) {
@@ -76,22 +64,46 @@ export function createInput(canvas) {
   canvas.addEventListener('pointerdown', (event) => {
     pointer = canvasPoint(event);
     pointerDown = true;
-    actions |= ACTION_JUMP | ACTION_CONFIRM;
+    gestureStart = pointer;
+    gestureTime = performance.now();
+    gestureFired = { left: false, right: false, up: false, down: false };
     event.preventDefault();
   });
   canvas.addEventListener('pointermove', (event) => {
     pointer = canvasPoint(event);
+    if (!gestureStart) return;
+    const dx = pointer.x - gestureStart.x;
+    const dy = pointer.y - gestureStart.y;
+    if (dx > SWIPE_PX && !gestureFired.right) {
+      gestureFired.right = true;
+      actions |= ACTION_RIGHT;
+    } else if (dx < -SWIPE_PX && !gestureFired.left) {
+      gestureFired.left = true;
+      actions |= ACTION_LEFT;
+    }
+    if (dy > SWIPE_PX && !gestureFired.down) {
+      gestureFired.down = true;
+      actions |= ACTION_SLIDE;
+    } else if (dy < -SWIPE_PX && !gestureFired.up) {
+      gestureFired.up = true;
+      actions |= ACTION_JUMP;
+    }
+  });
+  function endGesture() {
+    if (!gestureStart) return;
+    const moved = Math.hypot(pointer.x - gestureStart.x, pointer.y - gestureStart.y);
+    const quick = performance.now() - gestureTime < TAP_MS;
+    const swiped = gestureFired.left || gestureFired.right || gestureFired.up || gestureFired.down;
+    // A quick, near-stationary press is a tap: jump (and confirm on menus).
+    if (!swiped && quick && moved < 12) actions |= ACTION_JUMP | ACTION_CONFIRM;
+    gestureStart = null;
+  }
+  canvas.addEventListener('pointerup', endGesture);
+  canvas.addEventListener('pointercancel', () => {
+    gestureStart = null;
   });
 
   return {
-    /** -1 for up, 1 for down, 0 for neither or both (held keys). */
-    laneDirection() {
-      return (down ? 1 : 0) - (up ? 1 : 0);
-    },
-    /** -1 for left, 1 for right, 0 for neither or both (held keys). */
-    strafe() {
-      return (right ? 1 : 0) - (left ? 1 : 0);
-    },
     lastPointer() {
       return pointer;
     },
