@@ -35,7 +35,7 @@
 // shaves, max multiplier, Turbo charge/grants, the Stampede log, and the rank
 // medal — so the play-test can assert the new modules fired on a clean run.
 
-import { BANNER_SECONDS, BEST_SEED, ESCAPE_DISTANCE, FARMER, STEP, ZONES, rankMedal } from './config.js';
+import { BANNER_SECONDS, BEST_SEED, ESCAPE_DISTANCE, FARMER, FIELD, HAZARD, STEP, ZONES, rankMedal } from './config.js';
 import { EVENT_OVER } from './world.js';
 import { SCREEN_CAUGHT, SCREEN_ESCAPED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
 
@@ -66,6 +66,30 @@ function dangerAt(state, lane, t, airborne, sliding) {
     } else {
       // Full-Lane: only another lane saves the turkey.
       return true;
+    }
+  }
+  // v4: a telegraphed Stampede wave is a future hazard in its lane. It
+  // spawns at the right edge when its countdown hits 0, then takes
+  // (spawnX - p.x) / speedPx seconds to reach the turkey. If it arrives
+  // within the look-ahead, the lane is dangerous — so the pilot
+  // pre-positions in a safe lane instead of being caught by the wave.
+  // This only fires while telegraphs exist (the 750-950 m Stampede), so
+  // the autopilot is unchanged everywhere else. A human reads the same
+  // warning the same way; the pilot just does it with numbers.
+  if (state.stampede && state.stampede.telegraphs.length > 0) {
+    const travel = (FIELD.width + 120 - p.x) / speedPx;
+    for (const tg of state.stampede.telegraphs) {
+      if (tg.lane !== lane) continue;
+      const arrival = tg.t + travel;
+      if (arrival > t) continue;
+      const cat = HAZARD[tg.kind] ? HAZARD[tg.kind].cat : 'full';
+      if (cat === 'low' || cat === 'ground') {
+        if (!airborne) return true;
+      } else if (cat === 'high') {
+        if (!sliding) return true;
+      } else {
+        return true;
+      }
     }
   }
   return false;
@@ -160,6 +184,56 @@ function runUntilZone2(world, horizon) {
  * zone 2 with the banner re-lit, and the play-test fails loudly on the
  * counters instead of silently staging the wrong moment.
  */
+/** A shave-seeking driver for the play shot staging: unlike the autopilot
+ *  (a lane-changer that earns 0-2 shaves a run), this driver STAYS in its
+ *  lane and jumps/slides a clearable hazard in front of it, so a close
+ *  shave fires. When no in-lane clearable hazard is ahead it falls back to
+ *  the autopilot, so the turkey stays alive and keeps progressing.
+ *
+ *  v4 fix (parent, measured): the first version only looked inside the
+ *  420 px jump window, so it never fired — the autopilot's 1.5 s look-ahead
+ *  changes lane when a hazard is still 1,800+ px out, long before it enters
+ *  the window (dbgShaveJumps 0 across a whole staging run). This version
+ *  COMMITS to the lane as soon as a clearable hazard is approaching inside
+ *  the horizon (no lane change, so the turkey is still there when the
+ *  hazard arrives), then jumps/slides inside 420 px. It does not commit
+ *  when a Full-Lane (unclearable) hazard is in the lane — then it falls
+ *  back to the autopilot, which changes lane to survive. */
+function shaveSeeker(state, horizon) {
+  const p = state.player;
+  const airborne = p.z > 0;
+  const sliding = p.slideT >= 0;
+  const horizonPx = state.speed * 60 * horizon;
+  // Commit to the lane only on the NEAREST in-lane hazard inside the
+  // horizon: if it is clearable, hold the lane and jump/slide it; if it is
+  // Full-Lane (unclearable), do not commit — fall back to the autopilot,
+  // which changes lane to survive.
+  let nearest = null;
+  for (const hz of state.hazards) {
+    if (hz.lane !== p.laneTarget) continue;
+    if (hz.x <= p.x || hz.x >= p.x + horizonPx) continue;
+    if (!nearest || hz.x < nearest.x) nearest = hz;
+  }
+  const committed = nearest && (nearest.cat === 'low' || nearest.cat === 'ground' || nearest.cat === 'high');
+  if (committed) {
+    for (const hz of state.hazards) {
+      if (hz.lane !== p.laneTarget) continue;
+      if (hz.x <= p.x || hz.x >= p.x + MOVE_TRIGGER_PX) continue;
+      if ((hz.cat === 'low' || hz.cat === 'ground') && !airborne && !sliding) {
+        state.dbgShaveJumps += 1;
+        return { left: false, right: false, jump: true, slide: false };
+      }
+      if (hz.cat === 'high' && !airborne && !sliding) {
+        state.dbgShaveSlides += 1;
+        return { left: false, right: false, jump: false, slide: true };
+      }
+    }
+    // Hazard approaching but not yet in jump range: hold the lane.
+    return { left: false, right: false, jump: false, slide: false };
+  }
+  return autopilot(state, horizon);
+}
+
 function runUntilCloseShave(world, horizon) {
   let waited = 0;
   while (
@@ -172,7 +246,13 @@ function runUntilCloseShave(world, horizon) {
       (world.state.turboCharge > 0.02 || world.state.turbosGranted > 0 || world.state.turboTimer > 0)
     )
   ) {
-    const cmd = autopilot(world.state, horizon);
+    // v4 fix (parent): the autopilot alone cannot produce a close shave
+    // (it lane-changes; 0-2 shaves a run), so the staging drives with the
+    // shave-seeker, which jumps/slides in-lane hazards instead of dodging
+    // them. The shave it earns is a real one — same hitbox check, same
+    // 18 px window, same +250 payout — just driven by a pilot that seeks
+    // it rather than one that avoids it.
+    const cmd = shaveSeeker(world.state, horizon);
     world.step(STEP, cmd, false);
     waited += 1;
   }

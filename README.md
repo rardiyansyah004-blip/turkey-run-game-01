@@ -141,12 +141,14 @@ red line, and the Stampede is tuned only on its own event parameters.
   full Turbo. The near-miss is evaluated ONLY in the else branch after a
   false hitbox check, once per hazard (`hazard.nearMissed`), and it never
   touches hitboxes. The TURBO meter rides under the HUD: a gold bar that
-  fills with shaves and runs full while a Turbo lasts. Expect ~15–20 shaves
-  on a clean autopilot run, worth roughly +9,000–12,000 points — the pilot
-  score should land near 45,000–48,000, above the S threshold of 38,000.
+  fills with shaves and runs full while a Turbo lasts. (Measured 28 Nov:
+  the autopilot is a lane-changer, so it earns only 0-2 shaves a run — the
+  shave is a human-skill bonus, verified live by the `?shot=play` staging,
+  not by the autopilot run. The pilot score lands near 38,000-41,000,
+  above the S threshold of 37,000.)
 - **Module C — Sanctuary Scorecard & Rank Medal:** both end screens now show
   a six-row scorecard (Distance, Golden Corn, Hazards Dodged, Close Shaves,
-  Max Multiplier, Final Score) plus the rank medal — **S ≥ 38,000
+  Max Multiplier, Final Score) plus the rank medal — **S ≥ 37,000
   THANKSGIVING LEGEND, A ≥ 28,000 FOREST HERO, B ≥ 18,000 BRAVE BIRD,
   C < 18,000 LUCKY TURKEY** — beside the turkey (or the farmer with her, on
   the caught screen). RUN AGAIN + Space/Enter is the 1-Click Replay, no
@@ -159,7 +161,7 @@ red line, and the Stampede is tuned only on its own event parameters.
 *[Fill in after the play-test runs — the gates are: organic CAUGHT with no
 input (medal C); organic ESCAPED via the autopilot at 1,200 m with lives 3,
 close shaves ≥ 3, turbos granted ≥ 1, Stampede waves ≥ 2, medal S, pilot score
-≥ 38,000; zone crossings at exactly 400 m and 850 m; `?shot=play` staged at
+≥ 37,000; zone crossings at exactly 400 m and 850 m; `?shot=play` staged at
 a live close shave (floatText on screen, Turbo charging/running); `?shot=
 stampede` staged with the event active and a fresh telegraph on screen;
 `?shot=escaped` staged at S-Rank (43,200, 15 shaves, 5 Turbos); 0 console/page

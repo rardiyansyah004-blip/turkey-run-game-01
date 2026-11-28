@@ -131,6 +131,9 @@ export function createWorld(random) {
     zoneLog: [],
     /** v4: close shaves this run (Module B), and the best multiplier reached. */
     closeShaves: 0,
+    /** DEBUG (temporary): shave-seeker jump/slide commands issued. */
+    dbgShaveJumps: 0,
+    dbgShaveSlides: 0,
     /** The highest score multiplier this run reached (for the scorecard). */
     maxMultiplier: 1,
     /** v4: TURBO bar charge, 0..1 — filled by close shaves, spent on a Turbo. */
