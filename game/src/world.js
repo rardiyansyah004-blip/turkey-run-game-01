@@ -19,9 +19,29 @@
 // crossings (for the play-test to prove both banners fired at 400 m and 850 m).
 // The distance, the physics, the hazard hitboxes and the farmer tuning are all
 // untouched.
+//
+// v4: three gameplay modules on top of v3 — (A) the Harvest Stampede /
+// Tractor Convoy (750–950 m): rhythmic waves of ordinary hazards, telegraphed
+// first, always leaving one safe lane; (B) the Close Shave near-miss bonus:
+// a jump or slide timed so a hazard passes within 18 px of the hitbox
+// (without touching it) pays +250 (times the multiplier) and fills the TURBO
+// bar — evaluated ONLY in the else branch after a false hitbox check, 1x per
+// hazard, and never touching hitboxes; (C) the Sanctuary Scorecard counters
+// (close shaves, max multiplier, turbos granted) that the end screens grade
+// into an S/A/B/C rank medal. Distance, physics, hitboxes, farmer tuning,
+// controls and SFX are all untouched.
+//
+// The near-miss reads both sides of the pass, because the scroll step
+// (20–36 px) is wider than the 18 px window: a hazard's leading edge lands
+// inside the window on the approach on roughly 18/step of its runs, and its
+// trailing edge lands inside the window on the departure on about the same
+// share — together about 0.84 of in-lane clearable hazards pay out, ~20 on
+// a clean autopilot run. Either side is the same "last instant" moment, and
+// both are read only after the hitbox check has already said false.
 
 import {
   BANNER_SECONDS,
+  CLOSE_SHAVE,
   ESCAPE_DISTANCE,
   FARMER,
   FIELD,
@@ -35,6 +55,7 @@ import {
   PLAYER,
   POOL_SIZE,
   SPEED,
+  STAMPEDE,
   TURBO,
   ZONES,
   zoneOf,
@@ -50,6 +71,10 @@ export const EVENT_SLIDE = 64;
 export const EVENT_STUMBLE = 128;
 /** Raised when the turkey crosses into a new visual zone (400 m, 850 m). */
 export const EVENT_ZONE = 256;
+/** Raised when the Harvest Stampede starts (750 m). */
+export const EVENT_STAMPEDE = 512;
+/** Raised when a Close Shave near-miss pays out. */
+export const EVENT_SHAVE = 1024;
 
 /** Pixels per metre of farm: the scroll speed in px/s is speed * PX_PER_METRE. */
 const PX_PER_METRE = 60;
@@ -63,6 +88,16 @@ function pickHazardKind(random) {
     if (roll <= 0) return kind;
   }
   return HAZARD_KINDS[HAZARD_KINDS.length - 1];
+}
+
+/** A Stampede wave's kind, weighted by STAMPEDE.kindWeights. */
+function pickStampedeKind(random) {
+  let roll = random.next();
+  for (let i = 0; i < STAMPEDE.kinds.length; i += 1) {
+    roll -= STAMPEDE.kindWeights[i];
+    if (roll <= 0) return STAMPEDE.kinds[i];
+  }
+  return STAMPEDE.kinds[STAMPEDE.kinds.length - 1];
 }
 
 export function createWorld(random) {
@@ -92,6 +127,30 @@ export function createWorld(random) {
     /** Crossings, in order: [{ zone, at, t }] — the play-test reads this to
      *  prove both banners fired at 400 m and 850 m. */
     zoneLog: [],
+    /** v4: close shaves this run (Module B), and the best multiplier reached. */
+    closeShaves: 0,
+    /** The highest score multiplier this run reached (for the scorecard). */
+    maxMultiplier: 1,
+    /** v4: TURBO bar charge, 0..1 — filled by close shaves, spent on a Turbo. */
+    turboCharge: 0,
+    /** v4: Turbos granted from a full charge this run (for the play-test). */
+    turbosGranted: 0,
+    /** v4: floating bonus texts: [{ x, y, text, t, maxT }] — the renderer draws them rising. */
+    floatTexts: [],
+    /** v4: the Harvest Stampede (Module A) — active only over 750–950 m. */
+    stampede: {
+      active: false,
+      /** Seconds of "HARVEST STAMPEDE!" banner left. */
+      bannerT: 0,
+      /** Seconds until the next wave. */
+      waveT: 0,
+      /** Warnings counting down to a spawn: [{ lane, kind, t }]. Paint only — no hitbox. */
+      telegraphs: [],
+      /** Waves fired this run. */
+      waves: 0,
+      /** Wave log, in order: [{ at, lanes }] — the play-test reads this. */
+      log: [],
+    },
     player: {
       lane: 1, laneTarget: 1, x: 300, y: LANES[1],
       /** Height off the ground in px, and its vertical velocity. */
@@ -134,6 +193,17 @@ export function createWorld(random) {
     state.bannerT = 0;
     state.bannerText = '';
     state.zoneLog.length = 0;
+    state.closeShaves = 0;
+    state.maxMultiplier = 1;
+    state.turboCharge = 0;
+    state.turbosGranted = 0;
+    state.floatTexts.length = 0;
+    state.stampede.active = false;
+    state.stampede.bannerT = 0;
+    state.stampede.waveT = 0;
+    state.stampede.telegraphs.length = 0;
+    state.stampede.waves = 0;
+    state.stampede.log.length = 0;
     state.player.lane = 1;
     state.player.laneTarget = 1;
     state.player.x = 300;
@@ -188,6 +258,34 @@ export function createWorld(random) {
       severity: def.severity,
       points: def.points,
       scored: false,
+      /** v4: a close shave pays out at most once per hazard (locked rule). */
+      nearMissed: false,
+      bob: random.next() * 6.28,
+    });
+  }
+
+  /**
+   * v4: a Stampede wave hazard, spawned when its telegraph expires. It is an
+   * ordinary hazard object — same fields, same hitboxes, same spawn x — so the
+   * autopilot reads it exactly like a normal spawn. `fromStampede` marks it
+   * for the play-test; it changes nothing about the rules.
+   */
+  function spawnStampedeHazard(lane, kind) {
+    if (state.hazards.length >= POOL_SIZE) return;
+    const def = HAZARD[kind];
+    state.hazards.push({
+      kind,
+      lane,
+      x: FIELD.width + 120,
+      y: LANES[lane],
+      w: def.w,
+      h: def.h,
+      cat: def.cat,
+      severity: def.severity,
+      points: def.points,
+      scored: false,
+      nearMissed: false,
+      fromStampede: true,
       bob: random.next() * 6.28,
     });
   }
@@ -216,6 +314,12 @@ export function createWorld(random) {
         kind, x, y, vx: -40 - random.next() * 50, vy: -8 - random.next() * 22,
         life: 0.5, maxLife: 0.5, s: 5 + random.next() * 4, rot: 0, vrot: 0,
       });
+    } else if (kind === 'spark') {
+      // v4: gold sparkles for a close shave — fast, bright, gone in a blink.
+      state.particles.push({
+        kind, x, y, vx: -20 - random.next() * 60, vy: -40 - random.next() * 60,
+        life: 0.6, maxLife: 0.6, s: 4 + random.next() * 4, rot: random.next() * 6.28, vrot: (random.next() - 0.5) * 10,
+      });
     } else {
       state.particles.push({
         kind, x, y, vx: -30 - random.next() * 40, vy: 14 + random.next() * 26,
@@ -223,6 +327,12 @@ export function createWorld(random) {
         rot: random.next() * 6.28, vrot: (random.next() - 0.5) * 8,
       });
     }
+  }
+
+  /** v4: a floating bonus text over the turkey ("CLOSE SHAVE! +625"). */
+  function spawnFloatText(text, x, y) {
+    if (state.floatTexts.length >= 8) state.floatTexts.shift();
+    state.floatTexts.push({ text, x, y, t: CLOSE_SHAVE.textSeconds, maxT: CLOSE_SHAVE.textSeconds });
   }
 
   /** How high the turkey is off the ground right now, in pixels. */
@@ -269,6 +379,61 @@ export function createWorld(random) {
     // The banner counts down to exactly zero and never below it, so a stale
     // negative timer can never resurrect a toast on a later frame.
     if (state.bannerT > 0) state.bannerT = Math.max(0, state.bannerT - dt);
+
+    // v4: the Harvest Stampede (Module A). It runs only over 750–950 m, only
+    // in a live run (never the title demo), and only while STAMPEDE.enabled —
+    // the locked cancel rule is a one-line config change. Each wave telegraphs
+    // first (a warning marker, no hitbox), then spawns ordinary hazards in
+    // two different lanes, so one lane is always safe.
+    const st = state.stampede;
+    if (!demo && STAMPEDE.enabled) {
+      if (!st.active && state.distance >= STAMPEDE.start && state.distance < STAMPEDE.end) {
+        st.active = true;
+        st.bannerT = STAMPEDE.bannerSeconds;
+        st.waveT = 0.6; // the first wave comes fast, so the event reads at once
+        events |= EVENT_STAMPEDE;
+      }
+      if (st.active) {
+        if (state.distance >= STAMPEDE.end) {
+          st.active = false;
+        } else {
+          st.waveT -= dt;
+          if (st.waveT <= 0) {
+            // Two different lanes, leaving the third safe (locked rule).
+            const safeLane = random.int(0, 2);
+            const lanes = [0, 1, 2].filter((l) => l !== safeLane);
+            for (const lane of lanes) {
+              st.telegraphs.push({ lane, kind: pickStampedeKind(random), t: STAMPEDE.telegraph });
+            }
+            st.waves += 1;
+            st.log.push({ at: Math.floor(state.distance), lanes: lanes.slice() });
+            st.waveT = STAMPEDE.waveInterval * (0.9 + random.next() * 0.2);
+          }
+        }
+      }
+      if (st.bannerT > 0) st.bannerT = Math.max(0, st.bannerT - dt);
+      // Telegraphs count down, then their hazard spawns at the right edge.
+      for (const tg of st.telegraphs) tg.t -= dt;
+      const due = st.telegraphs.filter((tg) => tg.t <= 0);
+      st.telegraphs = st.telegraphs.filter((tg) => tg.t > 0);
+      for (const tg of due) spawnStampedeHazard(tg.lane, tg.kind);
+    }
+
+    // v4: a full TURBO bar grants a Turbo the moment the current one ends
+    // (a charge earned mid-Turbo waits, it never stacks or overwrites).
+    if (!demo && state.turboCharge >= 1 && state.turboTimer <= 0) {
+      state.turboTimer = TURBO.duration;
+      state.turbosGranted += 1;
+      state.turboCharge = 0;
+      events |= EVENT_FEATHER;
+    }
+
+    // v4: floating bonus texts rise and fade.
+    for (const ft of state.floatTexts) {
+      ft.t -= dt;
+      ft.y -= 34 * dt;
+    }
+    state.floatTexts = state.floatTexts.filter((ft) => ft.t > 0);
 
     // Lane changes are edge-triggered: one press, one lane. Holding the key does
     // not keep hopping, which would fling Tilly across all three lanes.
@@ -379,12 +544,40 @@ export function createWorld(random) {
           state.score += hz.points * state.multiplier;
           state.dodged += 1;
           state.multiplier = Math.min(MULTIPLIER.max, state.multiplier + MULTIPLIER.perDodge);
+          state.maxMultiplier = Math.max(state.maxMultiplier, state.multiplier);
         }
       }
       if (demo || p.invuln > 0 || hz.dead) continue;
       const sameLane = Math.abs(hz.y - p.y) < 46;
       const overlapX = hz.x - hz.w / 2 < px1 - 8 && hz.x + hz.w / 2 > px0 + 8;
-      if (!sameLane || !overlapX) continue;
+      if (!sameLane || !overlapX) {
+        // LOCKED RULE (Gemini 12:33 WIB): the near-miss is evaluated ONLY
+        // here, in the else branch after a false hitbox check — never in the
+        // clears path, never before the check — and 1x per hazard. A hazard
+        // in the turkey's lane that passes within 18 px of the hitbox while
+        // the turkey is mid-jump or mid-slide is a close shave: the dodge
+        // was timed to the last instant. It pays out and fills the TURBO
+        // bar, and it can never cause or prevent a hit — the hitbox logic
+        // below is untouched. Both sides of the pass count: the leading
+        // edge arriving within 18 px ahead, and the trailing edge clearing
+        // within 18 px behind.
+        if (!hz.nearMissed && sameLane) {
+          const gapAhead = (hz.x - hz.w / 2) - (px1 - 8);
+          const gapBehind = (px0 + 8) - (hz.x + hz.w / 2);
+          const near = (gapAhead >= 0 && gapAhead < CLOSE_SHAVE.px) || (gapBehind >= 0 && gapBehind < CLOSE_SHAVE.px);
+          if (near && (jump > 0 || sliding)) {
+            hz.nearMissed = true;
+            const award = Math.floor(CLOSE_SHAVE.points * state.multiplier);
+            state.score += award;
+            state.closeShaves += 1;
+            state.turboCharge = Math.min(1, state.turboCharge + CLOSE_SHAVE.turboCharge);
+            spawnFloatText(`CLOSE SHAVE! +${award}`, p.x, p.y - 110);
+            for (let i = 0; i < 5; i += 1) spawnParticle('spark', p.x - 20 + i * 10, p.y - 40 - i * 6);
+            events |= EVENT_SHAVE;
+          }
+        }
+        continue;
+      }
       // Each family has its own way past: Low and ground clear in the air,
       // High clears while sliding, Full-Lane only clears in another lane.
       const clears =
@@ -459,6 +652,7 @@ export function createWorld(random) {
           state.farmerGap = Math.min(FARMER.maxGap, state.farmerGap + FARMER.cornOpen);
           state.cornEaten += 1;
           state.multiplier = Math.min(MULTIPLIER.max, state.multiplier + MULTIPLIER.perCorn);
+          state.maxMultiplier = Math.max(state.maxMultiplier, state.multiplier);
           events |= EVENT_CORN;
         } else {
           state.turboTimer = TURBO.duration;

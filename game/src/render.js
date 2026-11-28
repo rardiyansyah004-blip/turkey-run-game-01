@@ -23,12 +23,20 @@
 // announces each crossing, a small zone chip rides in the HUD, and the best
 // score is shown as a gold BEST badge on the title and escaped screens.
 //
+// v4 art: the Harvest Stampede brings the farmer's headlights (a warm cone
+// sweeping the track) and pulsing amber telegraph markers where the next wave
+// will land; a close shave bursts gold sparkles and a rising "CLOSE SHAVE!
+// +N" text, and the TURBO meter under the HUD fills with every shave; both
+// end screens now carry the Sanctuary Scorecard — six run stats in a table
+// plus the S/A/B/C rank medal — beside the turkey, with 1-Click Replay on
+// the RUN AGAIN button (Space/Enter, as before).
+//
 // Layout note for the title screen: the big turkey stands BELOW the subtitle,
 // never over it — her head clears the subtitle line by a good margin, and the
 // story lines clear her feet. The farmer is clamped to x >= 60 in play so he is
 // always fully in frame, looming from the left edge instead of sliding half off it.
 
-import { BANNER_FADE, BANNER_SECONDS, ESCAPE_DISTANCE, FARMER, FIELD, LANES, LIVES, PALETTE, PLAYER, TURBO, ZONES, zoneOf } from './config.js';
+import { BANNER_FADE, BANNER_SECONDS, ESCAPE_DISTANCE, FARMER, FIELD, LANES, LIVES, PALETTE, PLAYER, TURBO, ZONES, rankMedal, zoneOf } from './config.js';
 
 export const SCREEN_TITLE = 'title';
 export const SCREEN_PLAY = 'play';
@@ -125,6 +133,58 @@ export function createRenderer(canvas) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(label, cx, y + 1);
+  }
+
+  /**
+   * v4: the rank medal pill for the Sanctuary Scorecard — the grade letter in
+   * its medal colour (S gold, A green, B sky blue, C silver) with the title
+   * beside it, e.g. "S-RANK — THANKSGIVING LEGEND". A soft drop shadow lifts
+   * it off the panel so the medal reads as the headline of the scorecard.
+   */
+  function medalPill(cx, y, score, size = 20) {
+    const m = rankMedal(score);
+    const color = m.grade === 'S' ? PALETTE.medalS : m.grade === 'A' ? PALETTE.medalA : m.grade === 'B' ? PALETTE.medalB : PALETTE.medalC;
+    const label = `${m.grade}-RANK — ${m.title}`;
+    ctx.font = `800 ${size}px "Trebuchet MS", "Segoe UI", system-ui, sans-serif`;
+    const w = ctx.measureText(label).width + 44;
+    // Soft shadow under the pill.
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    rr(cx - w / 2, y - 17 + 3, w, 34, 17);
+    ctx.fill();
+    ctx.fillStyle = color;
+    rr(cx - w / 2, y - 17, w, 34, 17);
+    ctx.fill();
+    ctx.strokeStyle = '#fff3c4';
+    ctx.lineWidth = 2;
+    rr(cx - w / 2, y - 17, w, 34, 17);
+    ctx.stroke();
+    ctx.fillStyle = PALETTE.badgeText;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, cx, y + 1);
+  }
+
+  /**
+   * v4: the Sanctuary Scorecard table — six run stats, label left and value
+   * right, in a column `w` wide starting at (`x`, `y`). Returns the y just
+   * below the last row, so the caller can place the medal under it.
+   */
+  function scorecard(state, x, y, w) {
+    const rows = [
+      ['DISTANCE', `${fmt(state.distance)} m`],
+      ['GOLDEN CORN', String(state.cornEaten)],
+      ['HAZARDS DODGED', String(state.dodged)],
+      ['CLOSE SHAVES', String(state.closeShaves)],
+      ['MAX MULTIPLIER', `x${state.maxMultiplier.toFixed(1)}`],
+      ['FINAL SCORE', fmt(state.score)],
+    ];
+    const rowH = 30;
+    rows.forEach(([label, value], i) => {
+      const ry = y + i * rowH;
+      text(label, x, ry, 17, PALETTE.muted, 'left', 700);
+      text(value, x + w, ry, 20, label === 'FINAL SCORE' ? PALETTE.good : PALETTE.text, 'right', 800);
+    });
+    return y + rows.length * rowH;
   }
 
   function sky(state) {
@@ -465,6 +525,24 @@ export function createRenderer(canvas) {
         ctx.beginPath();
         ctx.arc(pt.x, pt.y, pt.s * (1.6 - a * 0.6), 0, TAU);
         ctx.fill();
+      } else if (pt.kind === 'spark') {
+        // v4: gold close-shave sparkles — bright, star-shaped, fading fast.
+        ctx.save();
+        ctx.translate(pt.x, pt.y);
+        ctx.rotate(pt.rot);
+        ctx.fillStyle = `rgba(255, 215, 107, ${0.95 * a})`;
+        ctx.beginPath();
+        for (let i = 0; i < 8; i += 1) {
+          const ang = (i * Math.PI) / 4;
+          const rad = i % 2 === 0 ? pt.s : pt.s * 0.4;
+          const px = Math.cos(ang) * rad;
+          const py = Math.sin(ang) * rad;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
       } else {
         ctx.save();
         ctx.translate(pt.x, pt.y);
@@ -954,7 +1032,7 @@ export function createRenderer(canvas) {
       ctx.fill();
       ctx.fillStyle = PALETTE.mud;
       ctx.beginPath();
-      ctx.ellipse(x, hz.y + 24, 44, 8, 0, 0, TAU);
+      ctx.ellipse(x, hz.y + 24, 44, 8, 0, TAU);
       ctx.fill();
       ctx.fillStyle = PALETTE.mudShine;
       ctx.beginPath();
@@ -1153,12 +1231,22 @@ export function createRenderer(canvas) {
     ctx.fillStyle = '#5d3a1e';
     ctx.fillRect(1059, 52, 6, 8);
     text(`${Math.floor(state.distance)}/${ESCAPE_DISTANCE} m`, 850, 68, 13, PALETTE.text, 'left', 700);
-    // Turbo indicator while a Turbo Feather lasts.
-    if (state.turboTimer > 0) {
-      ctx.fillStyle = 'rgba(255,215,107,0.9)';
+    // v4: the TURBO meter — a gold bar that fills with close shaves (0..1)
+    // and runs full while a Turbo lasts, with the charge or the seconds
+    // beside it. It only shows once a shave has charged it (or a Turbo runs).
+    if (state.turboTimer > 0 || state.turboCharge > 0.02) {
+      ctx.fillStyle = 'rgba(24,14,6,0.78)';
       rr(12, 84, 150, 30, 10);
       ctx.fill();
-      text(`TURBO ${state.turboTimer.toFixed(1)}s`, 87, 100, 16, '#3a2408', 'center', 800);
+      ctx.strokeStyle = PALETTE.panelEdge;
+      ctx.lineWidth = 2;
+      rr(12, 84, 150, 30, 10);
+      ctx.stroke();
+      const fillK = state.turboTimer > 0 ? 1 : state.turboCharge;
+      ctx.fillStyle = 'rgba(255,215,107,0.9)';
+      rr(15, 87, 144 * fillK, 24, 8);
+      ctx.fill();
+      text(state.turboTimer > 0 ? `TURBO ${state.turboTimer.toFixed(1)}s` : `TURBO ${Math.round(state.turboCharge * 100)}%`, 172, 100, 16, PALETTE.text, 'left', 800);
     }
     // Mute and pause buttons.
     for (const [key, b] of Object.entries(buttons)) {
@@ -1307,8 +1395,14 @@ export function createRenderer(canvas) {
     ctx.fill();
   }
 
+  /**
+   * v4: the end screens share one panel and one scorecard. The turkey (or the
+   * farmer with her) stands on the left, the scorecard table and the rank
+   * medal on the right, and RUN AGAIN + "or press SPACE" at the bottom —
+   * Space/Enter is the 1-Click Replay, no delay, as before.
+   */
   function drawCaught(state, best) {
-    againRect = { x: 520, y: 540, w: 240, h: 52 };
+    againRect = { x: 520, y: 572, w: 240, h: 50 };
     // Spotlight vignette: dark edges, a lit circle on the turkey.
     const vig = ctx.createRadialGradient(640, 400, 90, 640, 400, 620);
     vig.addColorStop(0, 'rgba(20,4,2,0.15)');
@@ -1316,18 +1410,18 @@ export function createRenderer(canvas) {
     vig.addColorStop(1, 'rgba(8,2,0,0.88)');
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, FIELD.width, FIELD.height);
-    panel(240, 110, 800, 516);
-    text('CAUGHT!', 640, 168, 64, PALETTE.danger, 'center', 800);
-    text('Farmer Bram got you — Thanksgiving dinner is served…', 640, 222, 23, PALETTE.text);
+    panel(220, 64, 840, 592);
+    text('CAUGHT!', 640, 132, 60, PALETTE.danger, 'center', 800);
+    text('Farmer Bram got you — Thanksgiving dinner is served…', 640, 178, 23, PALETTE.text);
     // Bram, proudly holding the (unharmed, indignant) turkey. Silent: no chase
     // warning on an end screen.
-    farmer(500, 430, 0, 0, true);
-    turkey(620, 430, 0, 0, { big: 0.9 });
+    farmer(430, 420, 0, 0, true);
+    turkey(570, 420, 0, 0, { big: 0.9 });
     // The dinner net tangled over her, and dizzy stars circling her head.
     ctx.strokeStyle = 'rgba(240,230,200,0.9)';
     ctx.lineWidth = 2;
     ctx.save();
-    ctx.translate(620, 386);
+    ctx.translate(570, 386);
     for (let i = -2; i <= 2; i += 1) {
       ctx.beginPath();
       ctx.moveTo(-52, i * 16);
@@ -1339,23 +1433,19 @@ export function createRenderer(canvas) {
     ctx.restore();
     for (let i = 0; i < 3; i += 1) {
       const ang = state.time * 1.6 + (i * TAU) / 3;
-      star(620 + Math.cos(ang) * 52, 330 + Math.sin(ang) * 14, 9, '#ffd76b');
+      star(570 + Math.cos(ang) * 52, 330 + Math.sin(ang) * 14, 9, '#ffd76b');
     }
-    text('Tilly gave a final gobble and plotted her next escape.', 640, 486, 19, PALETTE.muted);
-    text(`DISTANCE  ${Math.floor(state.distance)} m      CORN  ${state.cornEaten}      SCORE  ${Math.floor(state.score)}      BEST  ${Math.floor(best)}`, 640, 518, 20, PALETTE.text, 'center', 800);
+    // The Sanctuary Scorecard: six run stats plus the rank medal.
+    scorecard(state, 700, 290, 320);
+    medalPill(860, 490, state.score, 20);
+    text(`BEST  ${fmt(best)}`, 860, 524, 18, PALETTE.muted, 'center', 700);
+    text('Tilly gave a final gobble and plotted her next escape.', 640, 556, 19, PALETTE.muted);
     bigButton(againRect, 'RUN AGAIN', false);
-    text('or press SPACE', 640, 606, 16, PALETTE.muted, 'center', 700);
-  }
-
-  function rankTitle(score) {
-    if (score >= 20000) return 'GOBBLE LEGEND';
-    if (score >= 12000) return 'FOREST HERO';
-    if (score >= 8000) return 'BRAVE BIRD';
-    return 'LUCKY TURKEY';
+    text('or press SPACE', 640, 638, 16, PALETTE.muted, 'center', 700);
   }
 
   function drawEscaped(state, best, ui) {
-    againRect = { x: 520, y: 540, w: 240, h: 52 };
+    againRect = { x: 520, y: 572, w: 240, h: 50 };
     // A woodland clearing: deep green, pines closing in.
     ctx.fillStyle = 'rgba(4,20,8,0.45)';
     ctx.fillRect(0, 0, FIELD.width, FIELD.height);
@@ -1370,9 +1460,9 @@ export function createRenderer(canvas) {
       ctx.fillStyle = '#5d3a1e';
       ctx.fillRect(tx - 8, 420, 16, 34);
     }
-    panel(240, 110, 800, 516);
-    text('ESCAPED!', 640, 168, 64, PALETTE.good, 'center', 800);
-    text('Tilly burst through the pine forest — no dinner today!', 640, 222, 23, PALETTE.text);
+    panel(220, 64, 840, 592);
+    text('ESCAPED!', 640, 128, 60, PALETTE.good, 'center', 800);
+    text('Tilly burst through the pine forest — no dinner today!', 640, 172, 23, PALETTE.text);
     // The wooden sanctuary sign.
     ctx.fillStyle = PALETTE.signDark;
     ctx.fillRect(300, 250, 12, 90);
@@ -1385,11 +1475,12 @@ export function createRenderer(canvas) {
     rr(280, 240, 720, 56, 10);
     ctx.stroke();
     text('-  SANCTUARY REACHED  -', 640, 269, 28, '#fff3c4', 'center', 800);
-    // A celebratory feather burst around the turkey.
+    // A celebratory feather burst around the turkey, who stands left while
+    // the scorecard takes the right side of the panel.
     for (let i = 0; i < 12; i += 1) {
       const ang = (i * TAU) / 12 + state.time * 0.5;
-      const r = 90 + 26 * Math.sin(state.time * 2 + i);
-      const fx = 640 + Math.cos(ang) * r;
+      const r = 65 + 18 * Math.sin(state.time * 2 + i);
+      const fx = 400 + Math.cos(ang) * r;
       const fy = 380 + Math.sin(ang) * r * 0.7;
       ctx.save();
       ctx.translate(fx, fy);
@@ -1400,25 +1491,14 @@ export function createRenderer(canvas) {
       ctx.fill();
       ctx.restore();
     }
-    turkey(640, 430, state.time * 6, Math.abs(Math.sin(state.time * 3)) * 26, { big: 1.4 });
-    // Pine trees of freedom.
-    for (const tx of [330, 390, 890, 950]) {
-      ctx.fillStyle = '#2e6b2e';
-      ctx.beginPath();
-      ctx.moveTo(tx, 330);
-      ctx.lineTo(tx + 34, 420);
-      ctx.lineTo(tx - 34, 420);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = '#5d3a1e';
-      ctx.fillRect(tx - 5, 420, 10, 22);
-    }
-    // v3: the gold BEST badge, between the turkey and the final score.
-    pillBadge(640, 458, bestBadgeLabel(best, ui), 18);
-    text(`FINAL SCORE  ${Math.floor(state.score)}      RANK  ${rankTitle(state.score)}`, 640, 486, 22, PALETTE.good, 'center', 800);
-    text(`DISTANCE  ${Math.floor(state.distance)} m      CORN  ${state.cornEaten}      DODGED  ${state.dodged}`, 640, 516, 20, PALETTE.text, 'center', 800);
+    turkey(400, 430, state.time * 6, Math.abs(Math.sin(state.time * 3)) * 26, { big: 1.1 });
+    // The Sanctuary Scorecard: six run stats plus the rank medal.
+    scorecard(state, 700, 290, 320);
+    medalPill(860, 490, state.score, 20);
+    // v3: the gold BEST badge, under the medal.
+    pillBadge(640, 530, bestBadgeLabel(best, ui), 18);
     bigButton(againRect, 'RUN AGAIN', false);
-    text('or press SPACE', 640, 606, 16, PALETTE.muted, 'center', 700);
+    text('or press SPACE', 640, 638, 16, PALETTE.muted, 'center', 700);
   }
 
   /** The zone-crossing toast: a gold banner under the HUD, fading in and out. */
@@ -1432,6 +1512,118 @@ export function createRenderer(canvas) {
     ctx.globalAlpha = a;
     pillBadge(640, 108, state.bannerText, 22);
     ctx.restore();
+  }
+
+  /** v4: the Stampede alarm — a red "HARVEST STAMPEDE!" pill under the zone banner. */
+  function stampedeBanner(state) {
+    const st = state.stampede;
+    if (!st.active || st.bannerT <= 0) return;
+    const a = clamp01(st.bannerT / 1);
+    if (a <= 0) return;
+    ctx.save();
+    ctx.globalAlpha = a;
+    ctx.font = '800 20px "Trebuchet MS", "Segoe UI", system-ui, sans-serif';
+    const label = 'HARVEST STAMPEDE!';
+    const w = ctx.measureText(label).width + 40;
+    ctx.fillStyle = PALETTE.stampedeRed;
+    rr(640 - w / 2, 150 - 16, w, 32, 16);
+    ctx.fill();
+    ctx.strokeStyle = '#fff3c4';
+    ctx.lineWidth = 2;
+    rr(640 - w / 2, 150 - 16, w, 32, 16);
+    ctx.stroke();
+    ctx.fillStyle = '#fff7e8';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, 640, 151);
+    ctx.restore();
+  }
+
+  /**
+   * v4: the Stampede's live FX — the farmer's headlights washing the track
+   * from the left in a warm cone (bright at the lamp, fading to nothing at
+   * the right edge, with a tighter bright core), and a pulsing amber
+   * telegraph where each wave will land: a washed lane at the right edge,
+   * a warning diamond with "!" and an expanding pulse ring — paint only, the
+   * hazard itself spawns when the telegraph expires.
+   */
+  function stampedeFx(state, farmerX, farmerY) {
+    const st = state.stampede;
+    if (!st.active) return;
+    // Headlight cone: warm light from the farmer's lamp, widening right.
+    const fx = farmerX + 60;
+    const fy = farmerY;
+    const cone = ctx.createLinearGradient(fx, 0, FIELD.width, 0);
+    cone.addColorStop(0, 'rgba(255, 220, 120, 0.30)');
+    cone.addColorStop(0.45, 'rgba(255, 220, 120, 0.12)');
+    cone.addColorStop(1, 'rgba(255, 220, 120, 0)');
+    ctx.fillStyle = cone;
+    ctx.beginPath();
+    ctx.moveTo(fx, fy - 14);
+    ctx.lineTo(FIELD.width, fy - 150);
+    ctx.lineTo(FIELD.width, fy + 150);
+    ctx.lineTo(fx, fy + 14);
+    ctx.closePath();
+    ctx.fill();
+    // A tighter bright core inside the cone, from the lamp to mid-track.
+    const core = ctx.createLinearGradient(fx, 0, FIELD.width * 0.5, 0);
+    core.addColorStop(0, 'rgba(255, 232, 160, 0.22)');
+    core.addColorStop(1, 'rgba(255, 232, 160, 0)');
+    ctx.fillStyle = core;
+    ctx.beginPath();
+    ctx.moveTo(fx, fy - 8);
+    ctx.lineTo(FIELD.width * 0.5, fy - 70);
+    ctx.lineTo(FIELD.width * 0.5, fy + 70);
+    ctx.lineTo(fx, fy + 8);
+    ctx.closePath();
+    ctx.fill();
+    // Two bright headlight dots at the farmer.
+    ctx.fillStyle = '#ffe9a8';
+    ctx.beginPath();
+    ctx.arc(fx - 8, fy - 22, 6, 0, TAU);
+    ctx.arc(fx - 8, fy - 34, 6, 0, TAU);
+    ctx.fill();
+    // Telegraphs: a pulsing amber wash over the threatened lane's right edge,
+    // a warning diamond with "!" and an expanding pulse ring.
+    for (const tg of st.telegraphs) {
+      const ly = LANES[tg.lane];
+      const pulse = 0.45 + 0.45 * Math.sin(state.time * 12 + tg.lane * 2);
+      ctx.fillStyle = `rgba(255, 176, 46, ${0.16 * pulse + 0.08})`;
+      rr(1120, ly - 34, 160, 68, 8);
+      ctx.fill();
+      ctx.strokeStyle = `rgba(255, 176, 46, ${pulse})`;
+      ctx.lineWidth = 3;
+      rr(1120, ly - 34, 160, 68, 8);
+      ctx.stroke();
+      // Warning diamond with "!" and an expanding pulse ring around it.
+      const dx = 1210;
+      const dy = ly;
+      ctx.save();
+      ctx.translate(dx, dy);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = `rgba(255, 176, 46, ${0.55 + 0.45 * pulse})`;
+      ctx.fillRect(-16, -16, 32, 32);
+      ctx.restore();
+      ctx.strokeStyle = `rgba(255, 176, 46, ${0.5 * pulse})`;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(dx, dy, 26 + 6 * Math.sin(state.time * 12 + tg.lane), 0, TAU);
+      ctx.stroke();
+      text('!', dx, dy + 1, 26, '#3a2408', 'center', 800);
+    }
+  }
+
+  /** v4: floating bonus texts ("CLOSE SHAVE! +625") rising and fading over the turkey. */
+  function floatTexts(state) {
+    for (const ft of state.floatTexts) {
+      const a = clamp01(ft.t / ft.maxT);
+      if (a <= 0) continue;
+      ctx.save();
+      ctx.globalAlpha = a;
+      text(ft.text, ft.x, ft.y + 2, 22, '#3a2408', 'center', 800);
+      text(ft.text, ft.x, ft.y, 22, PALETTE.shaveGold, 'center', 800);
+      ctx.restore();
+    }
   }
 
   function draw(state, screen, best, ui, jumpHeight) {
@@ -1453,10 +1645,11 @@ export function createRenderer(canvas) {
     }
     // The farmer belongs to the live run only: the end screens draw their own
     // farmer (caught) or none at all (escaped — he lost).
+    let farmerX = 0;
     if (screen === SCREEN_PLAY || screen === SCREEN_PAUSED) {
       // The farmer closes in as the gap shrinks, but never slides half off the
       // left edge: x stays >= 60, so he is always fully readable.
-      const farmerX = Math.max(60, 150 - state.farmerGap * 3.5);
+      farmerX = Math.max(60, 150 - state.farmerGap * 3.5);
       farmer(farmerX, state.player.y + 28, state.player.runPhase, state.farmerGap);
     }
     const p = state.player;
@@ -1473,9 +1666,13 @@ export function createRenderer(canvas) {
           vz: p.vz,
         });
       }
+      // v4: Stampede headlights + telegraphs, and close-shave floating texts.
+      stampedeFx(state, farmerX, p.y + 28);
+      floatTexts(state);
     }
     if (screen === SCREEN_PLAY || screen === SCREEN_PAUSED) hud(state, best, ui);
     if (screen === SCREEN_PLAY || screen === SCREEN_PAUSED) zoneBanner(state);
+    if (screen === SCREEN_PLAY || screen === SCREEN_PAUSED) stampedeBanner(state);
     if (screen === SCREEN_TITLE) drawTitle(state, best, ui);
     else if (screen === SCREEN_PAUSED) drawPaused(state, best);
     else if (screen === SCREEN_CAUGHT) drawCaught(state, best);

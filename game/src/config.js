@@ -1,4 +1,4 @@
-// Gobble Run v3 — every tuning number and colour in one place. The playfield is a
+// Gobble Run v4 — every tuning number and colour in one place. The playfield is a
 // fixed 1280x720 logical area; the renderer scales it to the window, so no rule
 // below depends on the screen size. Tilly the turkey runs left to right through
 // three lanes while Farmer Bram chases from behind; reach ESCAPE_DISTANCE metres
@@ -22,6 +22,21 @@
 // crossing, and the best score + escape count persisted in localStorage. The
 // distance, the physics, the hazard hitboxes and the farmer tuning are all
 // untouched: only the scenery and the persistence change.
+//
+// v4 (Gemini's maximal package, filtered + locked 12:33 WIB 28 Nov): three
+// gameplay modules on top of the v3 foundation — (A) the Harvest Stampede /
+// Tractor Convoy, a mid-run climax event in the Deep Woods (750–950 m) with
+// telegraphed waves that always leave one safe lane; (B) the Close Shave
+// near-miss bonus, +250 for a jump or slide timed to within 18 px of a
+// hazard's hitbox, filling the TURBO FEATHER bar; (C) the Sanctuary
+// Scorecard with an S/A/B/C rank medal on both end screens. Locked rules:
+// the verified autopilot (1,200 m, score 37,012) is a red line — tuning is
+// ONLY on event parameters (telegraph >= 0.75 s, at least 1 safe lane per
+// wave), and if the autopilot still fails after tuning the Stampede is
+// cancelled via STAMPEDE.enabled = false; the near-miss is evaluated ONLY
+// in the else branch after a false hitbox check, 1x per hazard, and never
+// touches hitboxes. Distance, physics, hitboxes, farmer tuning, controls,
+// SFX and the staged endings are all untouched.
 
 export const FIELD = { width: 1280, height: 720, groundY: 600 };
 
@@ -147,6 +162,88 @@ export const BANNER_SECONDS = 4;
 /** Seconds the toast banner takes to fade in at the crossing / out at the end. */
 export const BANNER_FADE = { in: 0.3, out: 1 };
 
+/**
+ * v4 — the Harvest Stampede / Tractor Convoy (Module A). At the start of
+ * Zone 3 the farmer switches on his headlights and throws rhythmic waves of
+ * hazards down the track, each wave telegraphed first so a player can read
+ * it. The waves are ordinary hazards (same objects, same hitboxes, same
+ * spawn x), so the autopilot sees them exactly like normal spawns: a wave
+ * hazard spawns ~1,100 px out, about 0.6–0.8 s of travel at stampede speeds,
+ * inside the pilot's 1.5 s horizon, and the wave always leaves a safe lane —
+ * that is what keeps the 1,200 m escape provable. The telegraph itself is
+ * only paint (a warning marker, no hitbox): humans read it, the pilot reads
+ * the spawned hazard. LOCKED (Gemini 12:33 WIB): telegraph >= 0.75 s, at
+ * least 1 safe lane per wave, tuning ONLY on these event parameters; if the
+ * autopilot still fails 1,200 m after tuning, set enabled = false and the
+ * event is cancelled outright (the world never spawns it).
+ */
+export const STAMPEDE = {
+  /** One-line kill switch for the locked cancel rule: false removes the event. */
+  enabled: true,
+  /** The event runs over this distance window (inside Zone 3, 850–1,200 m). */
+  start: 750,
+  end: 950,
+  /** Seconds between waves (tuning knob 1: raise to make the event gentler). */
+  waveInterval: 2.4,
+  /** Seconds of telegraph warning before a wave's hazards spawn (tuning knob 2:
+   *  never below 0.75 — the locked minimum). */
+  telegraph: 0.9,
+  /** Hazards per wave, always in different lanes: 2 of 3 lanes, so at least
+   *  1 safe lane per wave (locked). */
+  waveSize: 2,
+  /** Convoy kinds, with weights (tuning knob 3: bias to 'hay' to soften it). */
+  kinds: ['tractor', 'fence', 'hay'],
+  kindWeights: [0.3, 0.3, 0.4],
+  /** Seconds the "HARVEST STAMPEDE!" banner stays up when the event starts. */
+  bannerSeconds: 3,
+};
+
+/**
+ * v4 — the Close Shave near-miss bonus (Module B). A jump or slide timed so
+ * a hazard's leading edge comes within `px` of the turkey's hitbox — without
+ * touching it — is a close shave: +`points` (times the score multiplier, like
+ * every other point award; the floating text shows the actual award) and a
+ * chunk of TURBO charge. Three shaves fill the bar (3 x 0.34 > 1) and grant
+ * a full Turbo. Expect ~15 shaves on a clean autopilot run: the scroll step
+ * is 20–36 px, so a hazard's leading edge lands inside the 18 px window on
+ * roughly 18/step of its approaches, and ~70% of hazards are clearable
+ * in-lane (low/ground/high). LOCKED: the near-miss is evaluated ONLY in the
+ * else branch after a false hitbox check, 1x per hazard (hazard.nearMissed),
+ * and never touches hitboxes.
+ */
+export const CLOSE_SHAVE = {
+  /** Max x-gap, in px, between a hazard's leading edge and the hitbox. */
+  px: 18,
+  /** Base points per close shave (before the score multiplier). */
+  points: 250,
+  /** TURBO bar filled per close shave (0..1). */
+  turboCharge: 0.34,
+  /** Seconds the "CLOSE SHAVE! +N" floating text lives. */
+  textSeconds: 1.1,
+};
+
+/**
+ * v4 — the Sanctuary Scorecard rank medal (Module C). The medal is graded
+ * from the final score: S needs a strong run plus several close shaves
+ * (the v3 autopilot scored 36,024 with no shaves, so S sits just above it —
+ * a v4 autopilot run with ~15 shaves lands near 45,000). The medal shows on
+ * both end screens; the S title is the one the brief names.
+ */
+export const MEDAL = [
+  { min: 38000, grade: 'S', title: 'THANKSGIVING LEGEND' },
+  { min: 28000, grade: 'A', title: 'FOREST HERO' },
+  { min: 18000, grade: 'B', title: 'BRAVE BIRD' },
+  { min: 0, grade: 'C', title: 'LUCKY TURKEY' },
+];
+
+/** The rank medal for a final score: { grade, title }. */
+export function rankMedal(score) {
+  for (const m of MEDAL) {
+    if (score >= m.min) return m;
+  }
+  return MEDAL[MEDAL.length - 1];
+}
+
 export const PALETTE = {
   skyDayTop: '#ff9e4f',
   skyDayMid: '#ffc46b',
@@ -225,6 +322,15 @@ export const PALETTE = {
   /** The gold of the best-score badge and the zone banners. */
   badgeGold: '#f2c94c',
   badgeText: '#3a2408',
+  /** v4: the Stampede's warning amber and alarm red, and the close-shave gold. */
+  stampedeAmber: '#ffb02e',
+  stampedeRed: '#e23c22',
+  shaveGold: '#ffd76b',
+  /** v4: rank medal colours (S gold, A green, B sky blue, C silver). */
+  medalS: '#f2c94c',
+  medalA: '#8dff7a',
+  medalB: '#7ab8ff',
+  medalC: '#c8ccd4',
 };
 
 export const FONT = '"Trebuchet MS", "Segoe UI", system-ui, sans-serif';

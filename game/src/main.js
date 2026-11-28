@@ -3,17 +3,18 @@
 // what is there. The game moves between five screens: title, play, paused, caught
 // and escaped. A gobble greets every run.
 //
-// ?seed=N fixes the farm's pattern. ?shot=start|play|caught|escaped (with
+// ?seed=N fixes the farm's pattern. ?shot=start|play|stampede|caught|escaped (with
 // &seed=N) stages that scene instead of running the loop, paints it twice and sets
 // window.__shotReady for a screenshot.
 //
 // window.__game is a small handle for play-testing: { state, screen(), start(),
-// forceCaught(), forceEscaped(), runPilot(seconds), score(), best(), escapes() }.
-// runPilot drives the live world with the autopilot, synchronously and with the
-// real rules, and proves an organic ESCAPED ending — it is how the play-test
-// checks the win. In shot mode the handle exposes the staged scene instead
-// ({ state, screen(), score(), best(), escapes() }), so the play-test can assert
-// what the staged frames show (zone banner, BEST badge).
+// forceCaught(), forceEscaped(), runPilot(seconds), score(), best(), escapes(),
+// medal() }. runPilot drives the live world with the autopilot, synchronously and
+// with the real rules, and proves an organic ESCAPED ending — it is how the
+// play-test checks the win. In shot mode the handle exposes the staged scene
+// instead ({ state, screen(), score(), best(), escapes(), medal() }), so the
+// play-test can assert what the staged frames show (zone banner, BEST badge,
+// Stampede telegraphs, S-Rank scorecard).
 //
 // Two subtleties worth keeping. First, a pointer click queues JUMP and CONFIRM at
 // once, so the loop checks whether the click landed on a button before anything
@@ -31,11 +32,21 @@
 // private browser never throws). A fresh browser shows the v2 autopilot's
 // organic escape, 37,012, as the best to beat; a run that beats the shown best
 // replaces it, and every escape bumps the count.
+//
+// v4: the Harvest Stampede (750–950 m) raises EVENT_STAMPEDE when it starts —
+// the loop answers with the warning cluck (audio.warn, the same alarm the
+// farmer-close warning uses) and an announcement. A Close Shave raises
+// EVENT_SHAVE — the loop answers with the feather sound (audio.feather), unless
+// that same shave filled the TURBO bar, in which case EVENT_FEATHER already
+// plays feather + turbo and the shave sound is skipped so the feather never
+// chirps twice in one step. No new SFX, no new input code: the scorecard and
+// its rank medal are paint, read from the live state by the renderer, and the
+// handle's medal() grades the current score for the play-test.
 
-import { BEST_DIST_KEY, BEST_KEY, BEST_SEED, ESCAPES_KEY, ESCAPE_DISTANCE, FARMER, STEP } from './config.js';
+import { BEST_DIST_KEY, BEST_KEY, BEST_SEED, ESCAPES_KEY, ESCAPE_DISTANCE, FARMER, STEP, rankMedal } from './config.js';
 import { createRandom } from './random.js';
 import { createAudio } from './audio.js';
-import { createWorld, EVENT_CORN, EVENT_ESCAPED, EVENT_FEATHER, EVENT_HIT, EVENT_JUMP, EVENT_OVER, EVENT_SLIDE, EVENT_STUMBLE, EVENT_ZONE } from './world.js';
+import { createWorld, EVENT_CORN, EVENT_ESCAPED, EVENT_FEATHER, EVENT_HIT, EVENT_JUMP, EVENT_OVER, EVENT_SHAVE, EVENT_SLIDE, EVENT_STAMPEDE, EVENT_STUMBLE, EVENT_ZONE } from './world.js';
 import { ACTION_CONFIRM, ACTION_JUMP, ACTION_LEFT, ACTION_MUTE, ACTION_PAUSE, ACTION_RIGHT, ACTION_SLIDE, createInput } from './input.js';
 import { createRenderer, SCREEN_CAUGHT, SCREEN_ESCAPED, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
 import { runPilot, stageShot } from './shots.js';
@@ -115,6 +126,9 @@ function runShot(name) {
     score: () => Math.floor(world.state.score),
     best: () => scene.best,
     escapes: () => 0,
+    // v4: the rank medal for the staged score, so the play-test can assert
+    // the escaped shot stages S-Rank without reading pixels.
+    medal: () => rankMedal(world.state.score),
   };
   let painted = 0;
   function paint() {
@@ -258,6 +272,17 @@ function runGame() {
       audio.turbo();
     }
     if (events & EVENT_ZONE) announce(`${world.state.bannerText}.`);
+    // v4: the Stampede alarm — the same warning cluck as the farmer-close
+    // warning, plus an announcement, when the event starts at 750 m.
+    if (events & EVENT_STAMPEDE) {
+      audio.warn();
+      announce('The Harvest Stampede is coming — watch the warnings!');
+    }
+    // v4: a Close Shave plays the feather sound — unless that same shave
+    // filled the TURBO bar, in which case EVENT_FEATHER (above) already
+    // played feather + turbo, and the shave sound is skipped so the feather
+    // never chirps twice in one step.
+    if ((events & EVENT_SHAVE) && !(events & EVENT_FEATHER)) audio.feather();
     if (events & EVENT_STUMBLE) {
       audio.stumble();
       announce('Stumbled! The farmer is closer.');
@@ -333,6 +358,9 @@ function runGame() {
       if (result.over) endGame(result.over);
       return result;
     },
+    // v4: the rank medal for the current score (S/A/B/C), for the play-test
+    // and for any screen that wants to grade the run without reading pixels.
+    medal: () => rankMedal(world.state.score),
   };
 
   announce('Gobble Run. Press Space or click to start.');

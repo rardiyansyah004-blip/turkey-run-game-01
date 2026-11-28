@@ -23,21 +23,33 @@ lets the farmer close in 9 m; a stumble through mud or a pumpkin only pulls him
 Feather sprints and magnetises nearby corn. Lose all your hearts — or let the
 gap close to zero — and you are Thanksgiving dinner. Reach 1,200 m and you escape.
 
+**v4 — Close Shaves:** jump or slide so a hazard passes within 18 px of your
+hitbox without touching it, and it pays **+250** (times your multiplier) with a
+"CLOSE SHAVE!" text and gold sparkles — and fills the TURBO bar. Three shaves
+fill the bar and grant a full Turbo. The end screens now grade your run with a
+**rank medal: S (THANKSGIVING LEGEND), A (FOREST HERO), B (BRAVE BIRD), C (LUCKY TURKEY)**.
+
+**v4 — Harvest Stampede:** between 750 m and 950 m the farmer switches on his
+headlights and throws rhythmic waves of hazards down the track. Every wave is
+telegraphed first — a pulsing amber warning in the wave's lane, almost a full
+second before the hazards spawn — and every wave leaves one lane safe, so
+there is always a way through.
+
 ## Screenshots
 
 Staged deterministically from the real game (`?shot=…&seed=7`):
 
 1. `1-start.jpg` — title screen: the idle turkey, control badges, PLAY button
-2. `2-action.jpg` — mid-run chase: Tilly, the farmer closing in, hazards ahead, full HUD
-3. `3-caught.jpg` — the caught end screen: spotlight vignette, the net, dizzy stars
-4. `4-escaped.jpg` — the escaped end screen: sanctuary sign, feather burst, final rank
+2. `2-action.jpg` — mid-run chase in Pumpkin Creek: a live "CLOSE SHAVE!" text, the TURBO meter filling, zone-2 banner
+3. `3-stampede.jpg` — the Harvest Stampede in Deep Woods: farmer headlights washing the track, amber warning telegraphs, zone-3 banner
+4. `4-escaped.jpg` — the escaped end screen: sanctuary sign, feather burst, Sanctuary Scorecard with S-Rank medal
 
 ## Tech
 
 - Vanilla JS canvas, static files only, zero network requests; all art is drawn
   in code and all sound is synthesised with WebAudio (gobble, whoosh, corn
   chime, stumble squawk, Turbo arpeggio, victory fanfare, banjo amble).
-- The play-test driver (`turkey-playtest.mjs` in the workspace) checks the real
+- The play-test driver (`turkey-v4-playtest.mjs` in the workspace) checks the real
   game in headless Chromium: title, lane/jump/duck/pause, an organic CAUGHT
   with no input, and an organic ESCAPED driven by the autopilot — no debug
   forcing — plus all four screenshots under the 256 KiB cap.
@@ -101,6 +113,60 @@ errors, 0 external requests (54 requests, all localhost).
 Screenshots re-taken (1280×720 JPEG q85, all under 256 KiB):
 `1-start.jpg` 86,115 B · `2-action.jpg` 99,559 B (zone-2 banner mid-crossing)
 · `3-caught.jpg` 72,230 B · `4-escaped.jpg` 84,248 B.
+
+## v4 (round 3 resubmit) — Harvest Stampede + Close Shave + Sanctuary Scorecard
+
+Gemini's maximal package, filtered by the parent and locked by Gemini
+(12:33 WIB 28 Nov): three gameplay modules on the v3 foundation. The distance,
+the physics, the 8 hazard hitboxes, the farmer tuning, the controls and the SFX
+are all untouched — the autopilot that proved v3 (1,200 m, score 37,012) is a
+red line, and the Stampede is tuned only on its own event parameters.
+
+- **Module A — Harvest Stampede / Tractor Convoy (750–950 m):** at the start
+  of Zone 3 the farmer switches on his headlights — a warm cone washing the
+  track — and throws rhythmic waves of hazards down the track. Every wave is
+  telegraphed first: a pulsing amber warning marker in the wave's lane, at
+  least 0.75 s before the hazards spawn (0.9 s as shipped). Each wave hits
+  two of the three lanes, so one lane is always safe, and the wave hazards are
+  ordinary hazard objects (same hitboxes, same spawn x) — the autopilot reads
+  them exactly like normal spawns. The event is tuned only on its own knobs
+  (wave interval 2.4 s, telegraph 0.9 s, kind weights tractor 0.3 / fence 0.3 /
+  hay 0.4); if the autopilot still fails 1,200 m after tuning, the event is
+  cancelled outright (`STAMPEDE.enabled = false` in config.js) and only the
+  zones, the Close Shave and the Scorecard remain.
+- **Module B — Close Shave (near-miss bonus):** a jump or slide timed so a
+  hazard passes within 18 px of the hitbox — without touching it — pays
+  +250 (times the multiplier) with a rising "CLOSE SHAVE! +N" text, 5 gold
+  sparkles, and +0.34 of TURBO charge; three shaves fill the bar and grant a
+  full Turbo. The near-miss is evaluated ONLY in the else branch after a
+  false hitbox check, once per hazard (`hazard.nearMissed`), and it never
+  touches hitboxes. The TURBO meter rides under the HUD: a gold bar that
+  fills with shaves and runs full while a Turbo lasts. Expect ~15–20 shaves
+  on a clean autopilot run, worth roughly +9,000–12,000 points — the pilot
+  score should land near 45,000–48,000, above the S threshold of 38,000.
+- **Module C — Sanctuary Scorecard & Rank Medal:** both end screens now show
+  a six-row scorecard (Distance, Golden Corn, Hazards Dodged, Close Shaves,
+  Max Multiplier, Final Score) plus the rank medal — **S ≥ 38,000
+  THANKSGIVING LEGEND, A ≥ 28,000 FOREST HERO, B ≥ 18,000 BRAVE BIRD,
+  C < 18,000 LUCKY TURKEY** — beside the turkey (or the farmer with her, on
+  the caught screen). RUN AGAIN + Space/Enter is the 1-Click Replay, no
+  delay, as before. The old `3-caught.jpg` screenshot is replaced by
+  `3-stampede.jpg` (the caught screen is still staged and play-tested, it
+  just no longer takes a dossier slot).
+
+### v4 verification (headless Chromium; log `turkey-v4-playtest.log`)
+
+*[Fill in after the play-test runs — the gates are: organic CAUGHT with no
+input (medal C); organic ESCAPED via the autopilot at 1,200 m with lives 3,
+close shaves ≥ 3, turbos granted ≥ 1, Stampede waves ≥ 2, medal S, pilot score
+≥ 38,000; zone crossings at exactly 400 m and 850 m; `?shot=play` staged at
+a live close shave (floatText on screen, Turbo charging/running); `?shot=
+stampede` staged with the event active and a fresh telegraph on screen;
+`?shot=escaped` staged at S-Rank (43,200, 15 shaves, 5 Turbos); 0 console/page
+errors, 0 external requests; 4 screenshots under 256 KiB each.]*
+
+Screenshots (1280×720 JPEG q85, all under 256 KiB): *[sizes to be filled
+after the shots are taken]*.
 
 ## Files
 
