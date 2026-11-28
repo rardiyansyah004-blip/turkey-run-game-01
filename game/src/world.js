@@ -12,8 +12,16 @@
 // farmerProximity (0 = far, 1 = caught) drives the pursuer silhouette, and a
 // score multiplier grows with corn and clean dodges. Hits burst feathers; dust
 // kicks up faster the faster Tilly runs.
+//
+// v3: the 1,200 m escape is split into three visual zones (see ZONES in
+// config.js). The world tracks the current zone, raises EVENT_ZONE with a toast
+// banner when the turkey crosses into a new one, and keeps a zoneLog of the
+// crossings (for the play-test to prove both banners fired at 400 m and 850 m).
+// The distance, the physics, the hazard hitboxes and the farmer tuning are all
+// untouched.
 
 import {
+  BANNER_SECONDS,
   ESCAPE_DISTANCE,
   FARMER,
   FIELD,
@@ -28,6 +36,8 @@ import {
   POOL_SIZE,
   SPEED,
   TURBO,
+  ZONES,
+  zoneOf,
 } from './config.js';
 
 export const EVENT_HIT = 1;
@@ -38,6 +48,8 @@ export const EVENT_ESCAPED = 16;
 export const EVENT_JUMP = 32;
 export const EVENT_SLIDE = 64;
 export const EVENT_STUMBLE = 128;
+/** Raised when the turkey crosses into a new visual zone (400 m, 850 m). */
+export const EVENT_ZONE = 256;
 
 /** Pixels per metre of farm: the scroll speed in px/s is speed * PX_PER_METRE. */
 const PX_PER_METRE = 60;
@@ -71,6 +83,15 @@ export function createWorld(random) {
     multiplier: 1,
     /** Seconds of Turbo Feather left (sprint + corn magnet). */
     turboTimer: 0,
+    /** v3: the visual zone the turkey is in (0, 1 or 2), and the crossing toast. */
+    zone: 0,
+    /** Seconds of toast banner left; 0 when no banner is showing. */
+    bannerT: 0,
+    /** The toast banner text, e.g. 'ZONE 2 • PUMPKIN CREEK'. */
+    bannerText: '',
+    /** Crossings, in order: [{ zone, at, t }] — the play-test reads this to
+     *  prove both banners fired at 400 m and 850 m. */
+    zoneLog: [],
     player: {
       lane: 1, laneTarget: 1, x: 300, y: LANES[1],
       /** Height off the ground in px, and its vertical velocity. */
@@ -109,6 +130,10 @@ export function createWorld(random) {
     state.night = 0;
     state.multiplier = 1;
     state.turboTimer = 0;
+    state.zone = 0;
+    state.bannerT = 0;
+    state.bannerText = '';
+    state.zoneLog.length = 0;
     state.player.lane = 1;
     state.player.laneTarget = 1;
     state.player.x = 300;
@@ -227,6 +252,23 @@ export function createWorld(random) {
     }
     state.night = Math.max(0, Math.min(1, (state.distance - NIGHT_AT + 260) / 520));
     state.farmerProximity = Math.max(0, Math.min(1, 1 - state.farmerGap / FARMER.startGap));
+
+    // v3: crossing into a new visual zone raises a toast banner (and an event,
+    // so the loop can announce it). The demo never advances the distance, so
+    // it can never cross — but the guard keeps staged scenes honest too.
+    if (!demo) {
+      const z = zoneOf(state.distance);
+      if (z !== state.zone) {
+        state.zone = z;
+        state.bannerText = ZONES[z].label;
+        state.bannerT = BANNER_SECONDS;
+        state.zoneLog.push({ zone: z, at: Math.floor(state.distance), t: +state.time.toFixed(1) });
+        events |= EVENT_ZONE;
+      }
+    }
+    // The banner counts down to exactly zero and never below it, so a stale
+    // negative timer can never resurrect a toast on a later frame.
+    if (state.bannerT > 0) state.bannerT = Math.max(0, state.bannerT - dt);
 
     // Lane changes are edge-triggered: one press, one lane. Holding the key does
     // not keep hopping, which would fling Tilly across all three lanes.

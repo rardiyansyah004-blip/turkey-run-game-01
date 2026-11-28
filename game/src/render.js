@@ -15,12 +15,20 @@
 // feather trails, Turbo speed lines, and a farmer silhouette that creeps along
 // the bottom edge as the farmer closes in.
 //
+// v3 art: the 1,200 m escape is three visual zones. Zone 1 (0–400 m) is the
+// barnyard on golden straw with wooden fences; zone 2 (400–850 m) crosses
+// Pumpkin Creek on wooden bridge planks over blue-dusk water, pumpkin lanterns
+// glowing along the track edges; zone 3 (850–1,200 m) is dark mossy forest,
+// the fireflies growing denser and denser to the SANCTUARY gate. A toast banner
+// announces each crossing, a small zone chip rides in the HUD, and the best
+// score is shown as a gold BEST badge on the title and escaped screens.
+//
 // Layout note for the title screen: the big turkey stands BELOW the subtitle,
 // never over it — her head clears the subtitle line by a good margin, and the
 // story lines clear her feet. The farmer is clamped to x >= 60 in play so he is
 // always fully in frame, looming from the left edge instead of sliding half off it.
 
-import { ESCAPE_DISTANCE, FARMER, FIELD, LANES, LIVES, PALETTE, PLAYER, TURBO } from './config.js';
+import { BANNER_FADE, BANNER_SECONDS, ESCAPE_DISTANCE, FARMER, FIELD, LANES, LIVES, PALETTE, PLAYER, TURBO, ZONES, zoneOf } from './config.js';
 
 export const SCREEN_TITLE = 'title';
 export const SCREEN_PLAY = 'play';
@@ -43,6 +51,11 @@ function mixHex(c1, c2, t) {
   const a = p(c1);
   const b = p(c2);
   return `rgb(${Math.round(lerp(a[0], b[0], t))},${Math.round(lerp(a[1], b[1], t))},${Math.round(lerp(a[2], b[2], t))})`;
+}
+
+/** Thousands separators, e.g. 37012 -> '37,012'. */
+function fmt(n) {
+  return Math.floor(n).toLocaleString('en-US');
 }
 
 export function createRenderer(canvas) {
@@ -95,6 +108,23 @@ export function createRenderer(canvas) {
     ctx.textAlign = align;
     ctx.textBaseline = 'middle';
     ctx.fillText(str, x, y);
+  }
+
+  /** A gold pill with dark text: the BEST badge and the zone-crossing toast. */
+  function pillBadge(cx, y, label, size = 18) {
+    ctx.font = `800 ${size}px "Trebuchet MS", "Segoe UI", system-ui, sans-serif`;
+    const w = ctx.measureText(label).width + 40;
+    ctx.fillStyle = PALETTE.badgeGold;
+    rr(cx - w / 2, y - 16, w, 32, 16);
+    ctx.fill();
+    ctx.strokeStyle = '#fff3c4';
+    ctx.lineWidth = 2;
+    rr(cx - w / 2, y - 16, w, 32, 16);
+    ctx.stroke();
+    ctx.fillStyle = PALETTE.badgeText;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, cx, y + 1);
   }
 
   function sky(state) {
@@ -282,39 +312,140 @@ export function createRenderer(canvas) {
   }
 
   function ground(state) {
-    // Grass field with three worn dirt running lanes.
-    ctx.fillStyle = mixHex(PALETTE.groundTop, '#2c3a52', state.night * 0.75);
+    // v3: the field under Tilly's feet changes with the zone — golden straw in
+    // the barnyard, a wooden bridge over a blue-dusk creek, dark mossy forest.
+    // The lane geometry never changes, so the hitboxes stay exactly where v2
+    // put them; only the paint changes.
+    const zone = zoneOf(state.distance);
+    const n = state.night;
+    const fieldTop = zone === 1 ? PALETTE.creekTop : zone === 2 ? PALETTE.forestTop : mixHex(PALETTE.groundTop, '#c9a44a', 0.45);
+    const fieldBot = zone === 1 ? PALETTE.creekBot : zone === 2 ? PALETTE.forestBot : mixHex(PALETTE.ground, '#a8873a', 0.35);
+    const nightTop = zone === 1 ? '#1a2438' : zone === 2 ? '#16241a' : '#2c3a52';
+    const nightBot = zone === 1 ? '#141d2c' : zone === 2 ? '#101c12' : '#24334a';
+    ctx.fillStyle = mixHex(fieldTop, nightTop, n * 0.75);
     ctx.fillRect(0, 420, FIELD.width, 300);
-    ctx.fillStyle = mixHex(PALETTE.ground, '#24334a', state.night * 0.75);
+    ctx.fillStyle = mixHex(fieldBot, nightBot, n * 0.75);
     ctx.fillRect(0, 560, FIELD.width, 160);
-    for (const laneY of LANES) {
-      ctx.fillStyle = mixHex(PALETTE.dirt, '#4a3a55', state.night * 0.6);
-      rr(0, laneY - 34, FIELD.width, 62, 30);
-      ctx.fill();
-      ctx.fillStyle = mixHex('rgba(0,0,0,0.10)', 'rgba(0,0,0,0.25)', state.night);
-      rr(0, laneY + 16, FIELD.width, 12, 6);
-      ctx.fill();
+
+    if (zone === 1) {
+      // Pumpkin Creek: wooden bridge planks over the water, one planked lane
+      // per running lane, with cross-plank seams, nail dots and water glints
+      // between the boards.
+      for (const laneY of LANES) {
+        ctx.fillStyle = mixHex(PALETTE.plank, '#3a2c1c', n * 0.55);
+        rr(0, laneY - 34, FIELD.width, 62, 8);
+        ctx.fill();
+        ctx.strokeStyle = mixHex(PALETTE.plankDark, '#2a2013', n * 0.55);
+        ctx.lineWidth = 3;
+        const off = -((state.scroll * 1.0) % 64);
+        for (let x = off; x < FIELD.width + 64; x += 64) {
+          ctx.beginPath();
+          ctx.moveTo(x, laneY - 34);
+          ctx.lineTo(x, laneY + 28);
+          ctx.stroke();
+        }
+        ctx.fillStyle = mixHex(PALETTE.plankNail, '#241a10', n * 0.55);
+        for (let x = off + 32; x < FIELD.width + 64; x += 64) {
+          ctx.beginPath();
+          ctx.arc(x - 14, laneY - 18, 2.5, 0, TAU);
+          ctx.arc(x + 14, laneY + 12, 2.5, 0, TAU);
+          ctx.fill();
+        }
+        // Water glints between the planks.
+        ctx.fillStyle = mixHex(PALETTE.creekShine, 'rgba(140,170,210,0.18)', n * 0.4);
+        for (let i = 0; i < 8; i += 1) {
+          const wx = ((i * 197 - state.scroll * 0.6) % 1400 + 1400) % 1400 - 60;
+          const wy = laneY + 34 + ((i * 53) % 22);
+          ctx.fillRect(wx, wy, 54, 3);
+        }
+      }
+      // Bridge rails along the back of the track.
+      ctx.fillStyle = mixHex(PALETTE.plankDark, '#2a2013', n * 0.55);
+      for (let x = -((state.scroll * 1.0) % 110); x < FIELD.width + 110; x += 110) {
+        ctx.fillRect(x, 392, 12, 40);
+      }
+      ctx.fillRect(0, 398, FIELD.width, 7);
+      ctx.fillRect(0, 418, FIELD.width, 7);
+      // Pumpkin lanterns glowing along the track edges (just above the top
+      // lane and just below the bottom lane, clear of the turkey's path).
+      for (const ly of [432, 694]) {
+        for (let i = 0; i < 6; i += 1) {
+          const lx = ((i * 283 - state.scroll * 1.0) % 1600 + 1600) % 1600 - 80;
+          const flick = 0.75 + 0.25 * Math.sin(state.time * 3 + i * 2);
+          const glow = ctx.createRadialGradient(lx, ly, 4, lx, ly, 46);
+          glow.addColorStop(0, `rgba(255,150,40,${0.5 * flick})`);
+          glow.addColorStop(1, 'rgba(255,150,40,0)');
+          ctx.fillStyle = glow;
+          ctx.fillRect(lx - 46, ly - 46, 92, 92);
+          ctx.fillStyle = mixHex(PALETTE.pumpkin, '#7a3c10', n * 0.4);
+          ctx.beginPath();
+          ctx.ellipse(lx, ly, 20, 15, 0, 0, TAU);
+          ctx.fill();
+          // Jack-o'-lantern face: triangle eyes and a jagged grin.
+          ctx.fillStyle = '#2a1608';
+          ctx.beginPath();
+          ctx.moveTo(lx - 10, ly - 6);
+          ctx.lineTo(lx - 5, ly - 1);
+          ctx.lineTo(lx - 10, ly + 2);
+          ctx.closePath();
+          ctx.moveTo(lx + 10, ly - 6);
+          ctx.lineTo(lx + 5, ly - 1);
+          ctx.lineTo(lx + 10, ly + 2);
+          ctx.closePath();
+          ctx.fill();
+          ctx.beginPath();
+          ctx.moveTo(lx - 9, ly + 6);
+          ctx.lineTo(lx - 3, ly + 10);
+          ctx.lineTo(lx + 3, ly + 6);
+          ctx.lineTo(lx + 9, ly + 10);
+          ctx.lineTo(lx + 9, ly + 7);
+          ctx.lineTo(lx - 9, ly + 7);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+    } else {
+      // Dirt lanes — golden straw in the barnyard, darker with moss creeping
+      // in through the deep woods.
+      for (const laneY of LANES) {
+        ctx.fillStyle = zone === 2 ? mixHex(PALETTE.forestDirt, '#2a2418', n * 0.6) : mixHex(PALETTE.dirt, '#4a3a55', n * 0.6);
+        rr(0, laneY - 34, FIELD.width, 62, 30);
+        ctx.fill();
+        ctx.fillStyle = mixHex('rgba(0,0,0,0.10)', 'rgba(0,0,0,0.25)', n);
+        rr(0, laneY + 16, FIELD.width, 12, 6);
+        ctx.fill();
+        if (zone === 2) {
+          ctx.fillStyle = mixHex(PALETTE.moss, '#1e2c18', n * 0.5);
+          for (let i = 0; i < 26; i += 1) {
+            const mx = ((i * 211 - state.scroll * 1.0) % 1400 + 1400) % 1400 - 60;
+            const my = laneY - 26 + ((i * 67) % 52);
+            ctx.beginPath();
+            ctx.ellipse(mx, my, 9, 5, 0, 0, TAU);
+            ctx.fill();
+          }
+        }
+      }
+      // Scrolling grass tufts — moss clumps in the deep woods.
+      ctx.strokeStyle = zone === 2 ? mixHex('#2e4a22', '#16241a', n * 0.7) : mixHex('#3f6b24', '#1e2c44', n * 0.7);
+      ctx.lineWidth = 3;
+      for (let i = 0; i < 46; i += 1) {
+        const gx = ((i * 173 - state.scroll * 1.0) % 1400 + 1400) % 1400 - 60;
+        const gy = 430 + ((i * 97) % 270);
+        ctx.beginPath();
+        ctx.moveTo(gx, gy);
+        ctx.lineTo(gx - 5, gy - 12);
+        ctx.moveTo(gx + 4, gy);
+        ctx.lineTo(gx + 8, gy - 14);
+        ctx.stroke();
+      }
+      // Fence along the back of the field, with perspective posts.
+      ctx.fillStyle = mixHex(PALETTE.fence, '#4a3a4a', n * 0.6);
+      for (let x = -((state.scroll * 1.0) % 90); x < FIELD.width + 90; x += 90) {
+        ctx.fillRect(x, 396, 10, 34);
+      }
+      ctx.fillRect(0, 402, FIELD.width, 6);
+      ctx.fillRect(0, 420, FIELD.width, 6);
     }
-    // Scrolling grass tufts and pebbles.
-    ctx.strokeStyle = mixHex('#3f6b24', '#1e2c44', state.night * 0.7);
-    ctx.lineWidth = 3;
-    for (let i = 0; i < 46; i += 1) {
-      const gx = ((i * 173 - state.scroll * 1.0) % 1400 + 1400) % 1400 - 60;
-      const gy = 430 + ((i * 97) % 270);
-      ctx.beginPath();
-      ctx.moveTo(gx, gy);
-      ctx.lineTo(gx - 5, gy - 12);
-      ctx.moveTo(gx + 4, gy);
-      ctx.lineTo(gx + 8, gy - 14);
-      ctx.stroke();
-    }
-    // Fence along the back of the field, with perspective posts.
-    ctx.fillStyle = mixHex(PALETTE.fence, '#4a3a4a', state.night * 0.6);
-    for (let x = -((state.scroll * 1.0) % 90); x < FIELD.width + 90; x += 90) {
-      ctx.fillRect(x, 396, 10, 34);
-    }
-    ctx.fillRect(0, 402, FIELD.width, 6);
-    ctx.fillRect(0, 420, FIELD.width, 6);
     // Falling autumn leaves.
     for (const leaf of state.leaves) {
       ctx.save();
@@ -359,14 +490,20 @@ export function createRenderer(canvas) {
         ctx.stroke();
       }
     }
-    // Fireflies after dusk.
+    // Fireflies after dusk — denser the deeper the forest (v3): twice as many
+    // over the creek, three times as many in the deep woods.
     if (state.night > 0.15) {
-      for (const fly of state.fireflies) {
-        const glow = 0.35 + 0.65 * Math.abs(Math.sin(fly.p * 2));
-        ctx.fillStyle = `rgba(255, 230, 120, ${glow * state.night})`;
-        ctx.beginPath();
-        ctx.arc(fly.x + Math.sin(fly.p) * 14, fly.y + Math.cos(fly.p * 1.3) * 10, 3.4, 0, TAU);
-        ctx.fill();
+      const flyMult = zone === 2 ? 3 : zone === 1 ? 2 : 1;
+      for (let k = 0; k < flyMult; k += 1) {
+        for (const fly of state.fireflies) {
+          const fx = (fly.x + k * 211) % FIELD.width;
+          const fy = 80 + ((fly.y - 80 + k * 137) % 380);
+          const glow = 0.35 + 0.65 * Math.abs(Math.sin(fly.p * 2 + k));
+          ctx.fillStyle = `rgba(255, 230, 120, ${glow * state.night})`;
+          ctx.beginPath();
+          ctx.arc(fx + Math.sin(fly.p + k) * 14, fy + Math.cos(fly.p * 1.3 + k) * 10, 3.4, 0, TAU);
+          ctx.fill();
+        }
       }
     }
   }
@@ -1035,6 +1172,19 @@ export function createRenderer(canvas) {
       if (key === 'mute') speakerIcon(b.x + b.w / 2, b.y + b.h / 2, ui.muted);
       else text('II', b.x + b.w / 2, b.y + b.h / 2 + 1, 20, PALETTE.text, 'center', 800);
     }
+    // v3: the current zone, as a small chip under the buttons.
+    const zone = zoneOf(state.distance);
+    const zlabel = `ZONE ${zone + 1} • ${ZONES[zone].name}`;
+    ctx.font = '800 13px "Trebuchet MS", "Segoe UI", system-ui, sans-serif';
+    const zw = ctx.measureText(zlabel).width + 22;
+    ctx.fillStyle = 'rgba(24,14,6,0.78)';
+    rr(1208 - zw, 84, zw, 26, 9);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(242,201,76,0.7)';
+    ctx.lineWidth = 1.5;
+    rr(1208 - zw, 84, zw, 26, 9);
+    ctx.stroke();
+    text(zlabel, 1208 - zw / 2, 98, 13, PALETTE.panelEdge, 'center', 800);
   }
 
   function panel(x, y, w, h) {
@@ -1100,15 +1250,23 @@ export function createRenderer(canvas) {
     ctx.restore();
   }
 
-  function drawTitle(state, best, bestDist) {
+  /** v3: the gold BEST badge line for the title / escaped screens. */
+  function bestBadgeLabel(best, ui) {
+    let label = `BEST: ${fmt(best)}`;
+    if (ui.bestDist > 0) label += `  •  BEST DISTANCE ${fmt(ui.bestDist)} m`;
+    if (ui.escapes > 0) label += `  •  ESCAPES ${ui.escapes}`;
+    return label;
+  }
+
+  function drawTitle(state, best, ui) {
     playRect = { x: 520, y: 556, w: 240, h: 52 };
     panel(290, 80, 700, 560);
     text('~  GOBBLE RUN  ~', 640, 136, 56, PALETTE.text, 'center', 800);
     text('THE GREAT TURKEY ESCAPE', 640, 182, 24, PALETTE.panelEdge, 'center', 800);
     miniCorn(352, 182, 1);
     miniCorn(928, 182, 1);
-    if (best > 0 || bestDist > 0) {
-      text(`BEST SCORE  ${Math.floor(best)}      BEST DISTANCE  ${Math.floor(bestDist)} m`, 640, 214, 18, PALETTE.good, 'center', 800);
+    if (best > 0 || ui.bestDist > 0 || ui.escapes > 0) {
+      pillBadge(640, 214, bestBadgeLabel(best, ui), 18);
     }
     // Tilly idles below the subtitle, bobbing with her tail fanned.
     turkey(640, 350, state.time * 6, Math.abs(Math.sin(state.time * 2)) * 10, { big: 1.25, blink: Math.floor(state.time * 0.7) % 5 === 0 });
@@ -1196,7 +1354,7 @@ export function createRenderer(canvas) {
     return 'LUCKY TURKEY';
   }
 
-  function drawEscaped(state, best) {
+  function drawEscaped(state, best, ui) {
     againRect = { x: 520, y: 540, w: 240, h: 52 };
     // A woodland clearing: deep green, pines closing in.
     ctx.fillStyle = 'rgba(4,20,8,0.45)';
@@ -1255,10 +1413,25 @@ export function createRenderer(canvas) {
       ctx.fillStyle = '#5d3a1e';
       ctx.fillRect(tx - 5, 420, 10, 22);
     }
+    // v3: the gold BEST badge, between the turkey and the final score.
+    pillBadge(640, 458, bestBadgeLabel(best, ui), 18);
     text(`FINAL SCORE  ${Math.floor(state.score)}      RANK  ${rankTitle(state.score)}`, 640, 486, 22, PALETTE.good, 'center', 800);
-    text(`DISTANCE  ${Math.floor(state.distance)} m      CORN  ${state.cornEaten}      BEST  ${Math.floor(best)}`, 640, 516, 20, PALETTE.text, 'center', 800);
+    text(`DISTANCE  ${Math.floor(state.distance)} m      CORN  ${state.cornEaten}      DODGED  ${state.dodged}`, 640, 516, 20, PALETTE.text, 'center', 800);
     bigButton(againRect, 'RUN AGAIN', false);
     text('or press SPACE', 640, 606, 16, PALETTE.muted, 'center', 700);
+  }
+
+  /** The zone-crossing toast: a gold banner under the HUD, fading in and out. */
+  function zoneBanner(state) {
+    if (!state.bannerText || state.bannerT <= 0) return;
+    const fadeIn = clamp01((BANNER_SECONDS - state.bannerT) / BANNER_FADE.in);
+    const fadeOut = clamp01(state.bannerT / BANNER_FADE.out);
+    const a = Math.min(fadeIn, fadeOut);
+    if (a <= 0) return;
+    ctx.save();
+    ctx.globalAlpha = a;
+    pillBadge(640, 108, state.bannerText, 22);
+    ctx.restore();
   }
 
   function draw(state, screen, best, ui, jumpHeight) {
@@ -1302,10 +1475,11 @@ export function createRenderer(canvas) {
       }
     }
     if (screen === SCREEN_PLAY || screen === SCREEN_PAUSED) hud(state, best, ui);
-    if (screen === SCREEN_TITLE) drawTitle(state, best, ui.bestDist || 0);
+    if (screen === SCREEN_PLAY || screen === SCREEN_PAUSED) zoneBanner(state);
+    if (screen === SCREEN_TITLE) drawTitle(state, best, ui);
     else if (screen === SCREEN_PAUSED) drawPaused(state, best);
     else if (screen === SCREEN_CAUGHT) drawCaught(state, best);
-    else if (screen === SCREEN_ESCAPED) drawEscaped(state, best);
+    else if (screen === SCREEN_ESCAPED) drawEscaped(state, best, ui);
   }
 
   return {

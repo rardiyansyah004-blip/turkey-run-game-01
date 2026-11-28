@@ -1,4 +1,4 @@
-// Gobble Run v2 — every tuning number and colour in one place. The playfield is a
+// Gobble Run v3 — every tuning number and colour in one place. The playfield is a
 // fixed 1280x720 logical area; the renderer scales it to the window, so no rule
 // below depends on the screen size. Tilly the turkey runs left to right through
 // three lanes while Farmer Bram chases from behind; reach ESCAPE_DISTANCE metres
@@ -13,6 +13,15 @@
 // costs a heart, and a fence, tractor or the oven ends the run on the spot.
 // Speed tops out at 36 m/s: fast enough for a ~40 s escape, slow enough that a
 // hazard stays visible for about two thirds of a second before it arrives.
+//
+// v3 (Gemini's round-3 plan): the 1,200 m escape is split into three visual
+// zones — Barnyard Gauntlet (0–400 m, golden straw + wooden fences), Pumpkin
+// Creek (400–850 m, a wooden bridge over a blue-dusk creek with pumpkin
+// lanterns), Deep Autumn Woods (850–1,200 m, dark mossy forest, fireflies
+// denser and denser to the SANCTUARY gate) — with a toast banner at each
+// crossing, and the best score + escape count persisted in localStorage. The
+// distance, the physics, the hazard hitboxes and the farmer tuning are all
+// untouched: only the scenery and the persistence change.
 
 export const FIELD = { width: 1280, height: 720, groundY: 600 };
 
@@ -113,6 +122,31 @@ export const POOL_SIZE = 48;
 /** Dusk falls as the run goes on: past this distance the sky is night, with fireflies. */
 export const NIGHT_AT = 900;
 
+/**
+ * The three visual zones of the escape (v3). The farm changes under Tilly's
+ * feet as she runs: golden straw in the barnyard, a wooden bridge over a
+ * blue-dusk creek, then dark mossy forest to the SANCTUARY gate. `at` is the
+ * distance in metres where the zone starts; `label` is the toast banner shown
+ * when the turkey crosses into it — worded exactly as the brief asks:
+ * "ZONE 2: PUMPKIN CREEK" at 400 m, "ZONE 3: DEEP AUTUMN WOODS" at 850 m.
+ */
+export const ZONES = [
+  { at: 0, name: 'BARNYARD GAUNTLET', label: 'ZONE 1: BARNYARD GAUNTLET' },
+  { at: 400, name: 'PUMPKIN CREEK', label: 'ZONE 2: PUMPKIN CREEK' },
+  { at: 850, name: 'DEEP AUTUMN WOODS', label: 'ZONE 3: DEEP AUTUMN WOODS' },
+];
+
+/** Which zone a distance in metres belongs to: 0, 1 or 2. */
+export function zoneOf(distance) {
+  return distance < ZONES[1].at ? 0 : distance < ZONES[2].at ? 1 : 2;
+}
+
+/** Seconds a zone-crossing toast banner stays on screen. */
+export const BANNER_SECONDS = 4;
+
+/** Seconds the toast banner takes to fade in at the crossing / out at the end. */
+export const BANNER_FADE = { in: 0.3, out: 1 };
+
 export const PALETTE = {
   skyDayTop: '#ff9e4f',
   skyDayMid: '#ffc46b',
@@ -176,11 +210,35 @@ export const PALETTE = {
   muted: '#e8cfa8',
   danger: '#ff5a3c',
   good: '#8dff7a',
+  /** Zone 2 (Pumpkin Creek): the creek water and its wooden bridge. */
+  creekTop: '#2e4a68',
+  creekBot: '#24405c',
+  creekShine: 'rgba(180,210,240,0.25)',
+  plank: '#9a744a',
+  plankDark: '#7a5a34',
+  plankNail: '#4a3a28',
+  /** Zone 3 (Deep Autumn Woods): dark mossy forest ground. */
+  forestTop: '#33482a',
+  forestBot: '#26331f',
+  forestDirt: '#6b4f30',
+  moss: '#3a5a2e',
+  /** The gold of the best-score badge and the zone banners. */
+  badgeGold: '#f2c94c',
+  badgeText: '#3a2408',
 };
 
 export const FONT = '"Trebuchet MS", "Segoe UI", system-ui, sans-serif';
 
 /** Where the best score is kept between visits (this browser only). */
-export const BEST_KEY = 'gobble-run.best';
+export const BEST_KEY = 'gobble_best_score';
+/** Where the number of escapes is kept between visits. */
+export const ESCAPES_KEY = 'gobble_escapes';
+/**
+ * The best score shown before a player has ever escaped: the v2 autopilot's
+ * organic escape (play-test, 2026-11-28) scored 37,012, and that is the number
+ * to beat. A stored best always wins over this seed; a run that beats the
+ * shown best replaces it.
+ */
+export const BEST_SEED = 37012;
 /** Where the best distance reached is kept. */
 export const BEST_DIST_KEY = 'gobble-run.bestDist';

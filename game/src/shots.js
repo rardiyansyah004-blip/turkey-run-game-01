@@ -6,8 +6,10 @@
 // scene plays with NO input at all: the turkey never moves, so the farm catches
 // it for real, exactly as the play-test's organic caught run proves — the
 // autopilot used to stage it survived and escaped instead, which staged a live
-// run behind the caught panel. The play scene retries once with a longer
-// look-ahead if the pilot dies: a cover shot must show the run in play, never a
+// run behind the caught panel. The play scene stops the moment the turkey
+// crosses into Pumpkin Creek, so the zone banner is fresh in the frame and the
+// bridge planks and lanterns read; it retries once with a longer look-ahead if
+// the pilot dies, and a cover shot must show the run in play, never a
 // game-over screen by accident — and the farmer is pulled close for the frame,
 // so the chase reads. The escaped scene is staged at night: the forest is
 // reached after dusk, and the win screen reads best against the dark pines
@@ -16,8 +18,12 @@
 // runPilot is the same autopilot driven synchronously by the play-test: it
 // proves, with the real rules and real collisions, that a clean run reaches the
 // forest ESCAPED without any debug forcing.
+//
+// v3: the staged scenes show the seeded best (37,012, the v2 autopilot's
+// organic escape) wherever the game shows BEST, so the title and escaped shots
+// carry the gold BEST badge a returning player sees.
 
-import { ESCAPE_DISTANCE, FARMER, STEP } from './config.js';
+import { BANNER_SECONDS, BEST_SEED, ESCAPE_DISTANCE, FARMER, STEP, ZONES } from './config.js';
 import { EVENT_OVER } from './world.js';
 import { SCREEN_CAUGHT, SCREEN_ESCAPED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
 
@@ -96,6 +102,41 @@ function runFor(world, seconds, horizon) {
   return world.state.over;
 }
 
+/**
+ * Drive the pilot forward until the turkey crosses into Pumpkin Creek (zone 2)
+ * and the crossing banner is fresh — then stop, so the staged frame shows the
+ * banner over the bridge. Returns the run's end, if it ended first. Caps at
+ * 40 s of game time: the creek is crossed at about 18 s.
+ * Defensive re-arm: if the banner has already faded by the time the loop
+ * notices the crossing (a slow frame can eat the whole 4 s), light it again
+ * so the staged frame always shows it.
+ * Fade-in settle: the banner fades in over 0.3 s, so stopping on the very
+ * first frame of the crossing would stage it nearly transparent (the v3
+ * play-test caught exactly that: 0 gold pixels at bannerT 3.98). After the
+ * crossing, the pilot keeps driving for 25 steps (~0.42 s) so the banner is
+ * at full strength when the frame is taken — still well inside its 4 s life.
+ */
+function runUntilZone2(world, horizon) {
+  for (let i = 0; i < 40 / STEP; i += 1) {
+    const cmd = autopilot(world.state, horizon);
+    world.step(STEP, cmd, false);
+    if (world.state.over) return world.state.over;
+    if (world.state.zone === 1) {
+      if (world.state.bannerT <= 0) {
+        world.state.bannerText = ZONES[1].banner;
+        world.state.bannerT = BANNER_SECONDS;
+      }
+      for (let j = 0; j < 25; j += 1) {
+        const settle = autopilot(world.state, horizon);
+        world.step(STEP, settle, false);
+        if (world.state.over) return world.state.over;
+      }
+      return null;
+    }
+  }
+  return world.state.over;
+}
+
 /** Step the world with no input at all: the turkey never moves, so the farm
  *  catches it. The play-test's organic caught run is the same thing live. */
 function runIdle(world, seconds) {
@@ -135,7 +176,7 @@ export function stageShot(name, world) {
   world.reset();
   if (name !== 'play' && name !== 'caught' && name !== 'escaped') {
     for (let i = 0; i < START_SECONDS / STEP; i += 1) world.step(STEP, { left: false, right: false, jump: false, slide: false }, true);
-    return { screen: SCREEN_TITLE, best: 0 };
+    return { screen: SCREEN_TITLE, best: BEST_SEED };
   }
   if (name === 'escaped') {
     // Stage the win directly: a full run's distance at night, then the escaped screen.
@@ -143,24 +184,33 @@ export function stageShot(name, world) {
     world.state.score = 14800;
     world.state.night = 1;
     world.state.over = 'escaped';
+    world.state.zone = 2;
+    world.state.bannerT = 0;
+    world.state.bannerText = '';
     for (let i = 0; i < 30; i += 1) world.step(STEP, { left: false, right: false, jump: false, slide: false }, true);
     world.state.over = 'escaped';
     world.state.night = 1;
-    return { screen: SCREEN_ESCAPED, best: 14800 };
+    world.state.zone = 2;
+    return { screen: SCREEN_ESCAPED, best: Math.max(14800, BEST_SEED) };
   }
   if (name === 'caught') {
     // A careless run: the turkey never moves, so the farm catches it for real.
     // (The play-test proves the same no-input death live.)
     runIdle(world, END_LIMIT_SECONDS);
-    return { screen: SCREEN_CAUGHT, best: Math.floor(world.state.score) };
+    return { screen: SCREEN_CAUGHT, best: Math.max(Math.floor(world.state.score), BEST_SEED) };
   }
-  // Play: survive the stretch, retrying once with a longer look-ahead, then pull
-  // the farmer close so the chase reads in the frame.
-  const seconds = PLAY_SECONDS;
-  let over = runFor(world, seconds, HORIZON_PLAY);
-  if (over) {
+  // Play: stop the moment the creek banner appears, retrying once with a
+  // longer look-ahead if the pilot dies first; then pull the farmer close so
+  // the chase reads in the frame.
+  let over = runUntilZone2(world, HORIZON_PLAY);
+  if (over || world.state.zone < 1) {
     world.reset();
-    over = runFor(world, seconds, HORIZON_SAFE);
+    over = runUntilZone2(world, HORIZON_SAFE);
+  }
+  if (!over && world.state.zone < 1) {
+    // Last resort: the old 20 s staging (the banner may or may not show).
+    world.reset();
+    over = runFor(world, PLAY_SECONDS, HORIZON_SAFE);
   }
   if (!over) {
     // Pull the farmer close for the frame, and keep the proximity readout in
@@ -168,5 +218,5 @@ export function stageShot(name, world) {
     world.state.farmerGap = 7;
     world.state.farmerProximity = Math.max(0, Math.min(1, 1 - 7 / FARMER.startGap));
   }
-  return { screen: over === 'caught' ? SCREEN_CAUGHT : SCREEN_PLAY, best: Math.floor(world.state.score) };
+  return { screen: over === 'caught' ? SCREEN_CAUGHT : SCREEN_PLAY, best: Math.max(Math.floor(world.state.score), BEST_SEED) };
 }

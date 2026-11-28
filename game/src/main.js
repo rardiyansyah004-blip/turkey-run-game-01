@@ -8,9 +8,12 @@
 // window.__shotReady for a screenshot.
 //
 // window.__game is a small handle for play-testing: { state, screen(), start(),
-// forceCaught(), forceEscaped(), runPilot(seconds), score() }. runPilot drives
-// the live world with the autopilot, synchronously and with the real rules, and
-// proves an organic ESCAPED ending — it is how the play-test checks the win.
+// forceCaught(), forceEscaped(), runPilot(seconds), score(), best(), escapes() }.
+// runPilot drives the live world with the autopilot, synchronously and with the
+// real rules, and proves an organic ESCAPED ending — it is how the play-test
+// checks the win. In shot mode the handle exposes the staged scene instead
+// ({ state, screen(), score(), best(), escapes() }), so the play-test can assert
+// what the staged frames show (zone banner, BEST badge).
 //
 // Two subtleties worth keeping. First, a pointer click queues JUMP and CONFIRM at
 // once, so the loop checks whether the click landed on a button before anything
@@ -22,11 +25,17 @@
 //
 // The music quickens as the level rises, and a warning cluck sounds the first time
 // each run the farmer closes inside the danger gap.
+//
+// v3: the best score and the escape count persist in localStorage
+// (gobble_best_score / gobble_escapes, both try/catch-guarded so a headless or
+// private browser never throws). A fresh browser shows the v2 autopilot's
+// organic escape, 37,012, as the best to beat; a run that beats the shown best
+// replaces it, and every escape bumps the count.
 
-import { BEST_DIST_KEY, BEST_KEY, ESCAPE_DISTANCE, FARMER, STEP } from './config.js';
+import { BEST_DIST_KEY, BEST_KEY, BEST_SEED, ESCAPES_KEY, ESCAPE_DISTANCE, FARMER, STEP } from './config.js';
 import { createRandom } from './random.js';
 import { createAudio } from './audio.js';
-import { createWorld, EVENT_CORN, EVENT_ESCAPED, EVENT_FEATHER, EVENT_HIT, EVENT_JUMP, EVENT_OVER, EVENT_SLIDE, EVENT_STUMBLE } from './world.js';
+import { createWorld, EVENT_CORN, EVENT_ESCAPED, EVENT_FEATHER, EVENT_HIT, EVENT_JUMP, EVENT_OVER, EVENT_SLIDE, EVENT_STUMBLE, EVENT_ZONE } from './world.js';
 import { ACTION_CONFIRM, ACTION_JUMP, ACTION_LEFT, ACTION_MUTE, ACTION_PAUSE, ACTION_RIGHT, ACTION_SLIDE, createInput } from './input.js';
 import { createRenderer, SCREEN_CAUGHT, SCREEN_ESCAPED, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
 import { runPilot, stageShot } from './shots.js';
@@ -45,11 +54,14 @@ const world = createWorld(createRandom(seed));
 const renderer = createRenderer(canvas);
 const audio = createAudio();
 
+/** The best score, seeded with the v2 autopilot's 37,012 until a player beats it. */
 function readBest() {
   try {
-    return Number.parseInt(window.localStorage.getItem(BEST_KEY) ?? '0', 10) || 0;
+    const raw = window.localStorage.getItem(BEST_KEY);
+    if (raw === null) return BEST_SEED;
+    return Number.parseInt(raw, 10) || 0;
   } catch {
-    return 0;
+    return BEST_SEED;
   }
 }
 
@@ -58,6 +70,22 @@ function saveBest(value) {
     window.localStorage.setItem(BEST_KEY, String(value));
   } catch {
     // Storage can be off (private windows): the best score then lasts this visit only.
+  }
+}
+
+function readEscapes() {
+  try {
+    return Number.parseInt(window.localStorage.getItem(ESCAPES_KEY) ?? '0', 10) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function saveEscapes(value) {
+  try {
+    window.localStorage.setItem(ESCAPES_KEY, String(value));
+  } catch {
+    // Storage can be off (private windows): the escape count then lasts this visit only.
   }
 }
 
@@ -79,9 +107,18 @@ function saveBestDist(value) {
 
 function runShot(name) {
   const scene = stageShot(name, world);
+  // The staged handle, so the play-test can assert what the frame shows.
+  // Shot mode never counts an escape: it is a posed frame, not a run.
+  window.__game = {
+    state: world.state,
+    screen: () => scene.screen,
+    score: () => Math.floor(world.state.score),
+    best: () => scene.best,
+    escapes: () => 0,
+  };
   let painted = 0;
   function paint() {
-    renderer.draw(world.state, scene.screen, scene.best, { muted: audio.muted, bestDist: 0 }, world.jumpHeight());
+    renderer.draw(world.state, scene.screen, scene.best, { muted: audio.muted, bestDist: 0, escapes: 0 }, world.jumpHeight());
     painted += 1;
     if (painted < 2) requestAnimationFrame(paint);
     else window.__shotReady = true;
@@ -93,6 +130,7 @@ function runGame() {
   const input = createInput(canvas);
   let screen = SCREEN_TITLE;
   let best = readBest();
+  let escapes = readEscapes();
   let bestDist = readBestDist();
   let accumulator = 0;
   let last = performance.now();
@@ -126,13 +164,17 @@ function runGame() {
       best = Math.floor(world.state.score);
       saveBest(best);
     }
+    if (kind === 'escaped') {
+      escapes += 1;
+      saveEscapes(escapes);
+    }
     if (world.state.distance > bestDist) {
       bestDist = Math.floor(world.state.distance);
       saveBestDist(bestDist);
     }
     announce(
       kind === 'escaped'
-        ? `Escaped! Score ${Math.floor(world.state.score)}. Best ${best}.`
+        ? `Escaped! Score ${Math.floor(world.state.score)}. Best ${best}. Escape number ${escapes}.`
         : `Caught. Score ${Math.floor(world.state.score)}. Best ${best}.`,
     );
   }
@@ -215,6 +257,7 @@ function runGame() {
       audio.feather();
       audio.turbo();
     }
+    if (events & EVENT_ZONE) announce(`${world.state.bannerText}.`);
     if (events & EVENT_STUMBLE) {
       audio.stumble();
       announce('Stumbled! The farmer is closer.');
@@ -255,7 +298,7 @@ function runGame() {
     } else {
       accumulator = 0;
     }
-    renderer.draw(world.state, screen, best, { muted: audio.muted, bestDist }, world.jumpHeight());
+    renderer.draw(world.state, screen, best, { muted: audio.muted, bestDist, escapes }, world.jumpHeight());
   }
 
   // Leaving the tab pauses a running game rather than letting the farmer catch up unseen.
@@ -271,6 +314,8 @@ function runGame() {
     state: world.state,
     screen: () => screen,
     score: () => Math.floor(world.state.score),
+    best: () => best,
+    escapes: () => escapes,
     start: () => startGame(),
     forceCaught: () => {
       world.state.lives = 0;

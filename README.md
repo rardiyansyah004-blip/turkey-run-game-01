@@ -56,6 +56,52 @@ jump peaks right as a low hazard arrives; fatal hazards (fence, tractor, oven)
 can only be beaten by changing lane. The organic escape is proven by the
 play-test's `runPilot` run, not by any debug forcing.
 
+## v3 (round 3 resubmit) — three visual zones + best-score persistence
+
+Gemini's round-3 plan, one feature only: the 1,200 m escape is now three
+visual zones, with a toast banner at each crossing and the best score and
+escape count persisted in localStorage. Nothing else changed — same distance,
+same physics, same 8 hazard hitboxes, same farmer tuning, same controls,
+same SFX, same staged ending screens.
+
+- **Zone 1 — Barnyard Gauntlet (0–400 m):** golden straw ground, wooden
+  fences along the back of the field.
+- **Zone 2 — Pumpkin Creek (400–850 m):** the track becomes wooden bridge
+  planks over a blue-dusk creek, pumpkin lanterns glowing along the track
+  edges; fireflies double. The crossing banner reads
+  "ZONE 2: PUMPKIN CREEK" and stays up 4 s, fading in over 0.3 s.
+- **Zone 3 — Deep Autumn Woods (850–1,200 m):** dark mossy forest ground
+  with moss clumps, fireflies tripled and denser to the SANCTUARY gate. The
+  crossing banner reads "ZONE 3: DEEP AUTUMN WOODS".
+- A small zone chip ("ZONE 2 • PUMPKIN CREEK") rides in the HUD under the
+  mute/pause buttons, so the zone is always readable mid-run.
+- **Best score + escapes:** `gobble_best_score` and `gobble_escapes` in
+  localStorage (try/catch, never throws headless). A fresh browser shows the
+  v2 autopilot's organic escape, **37,012**, as the BEST badge on the title
+  screen and the escaped screen — a run that beats the shown best replaces
+  it, and every escape bumps the count (the badge also shows best distance
+  and escape count once they exist).
+
+### v3 verification (headless Chromium, 2026-11-28; log `turkey-v3-playtest.log`)
+
+PLAYTEST PASS, all in one run: title shows seeded BEST 37,012 (2,763 gold
+pixels probed in the badge rect); jump maxZ 121, slide, lane 0→1, pause/resume,
+score growing; zone-3 banner probed live mid-run (7,227 gold pixels);
+CAUGHT organically with no input (169 m, score 2,279); ESCAPED organically
+via the autopilot — 1,200 m in 40.9 s, lives 3, score 36,024, corn 14, dodged
+36, multiplier x3.0 — with zone crossings logged at exactly 400 m and 850 m;
+localStorage `gobble_escapes` = "1" after the escape (the stored best stays
+unset until a run beats the 37,012 seed, by design); BEST badge on the
+escaped screen probed (7,988 gold pixels); the `?shot=play` staging shows
+the zone-2 banner at full strength (bannerT 3.57, 6,705 gold pixels) — the
+staging waits 25 steps past the crossing so the 0.3 s fade-in completes,
+after the play-test caught it staging nearly transparent. 0 console/page
+errors, 0 external requests (54 requests, all localhost).
+
+Screenshots re-taken (1280×720 JPEG q85, all under 256 KiB):
+`1-start.jpg` 86,115 B · `2-action.jpg` 99,559 B (zone-2 banner mid-crossing)
+· `3-caught.jpg` 72,230 B · `4-escaped.jpg` 84,248 B.
+
 ## Files
 
 - `game/index.html` — the page; `game/src/` — config, random, audio, input, world, render, shots, main
