@@ -184,16 +184,16 @@ export const STAMPEDE = {
   start: 750,
   end: 950,
   /** Seconds between waves (tuning knob 1: raise to make the event gentler). */
-  waveInterval: 2.4,
+  waveInterval: 3.2,
   /** Seconds of telegraph warning before a wave's hazards spawn (tuning knob 2:
    *  never below 0.75 — the locked minimum). */
-  telegraph: 0.9,
+  telegraph: 1.2,
   /** Hazards per wave, always in different lanes: 2 of 3 lanes, so at least
    *  1 safe lane per wave (locked). */
   waveSize: 2,
   /** Convoy kinds, with weights (tuning knob 3: bias to 'hay' to soften it). */
   kinds: ['tractor', 'fence', 'hay'],
-  kindWeights: [0.3, 0.3, 0.4],
+  kindWeights: [0.2, 0.2, 0.6],
   /** Seconds the "HARVEST STAMPEDE!" banner stays up when the event starts. */
   bannerSeconds: 3,
 };
@@ -204,12 +204,16 @@ export const STAMPEDE = {
  * touching it — is a close shave: +`points` (times the score multiplier, like
  * every other point award; the floating text shows the actual award) and a
  * chunk of TURBO charge. Three shaves fill the bar (3 x 0.34 > 1) and grant
- * a full Turbo. Expect ~15 shaves on a clean autopilot run: the scroll step
- * is 20–36 px, so a hazard's leading edge lands inside the 18 px window on
- * roughly 18/step of its approaches, and ~70% of hazards are clearable
- * in-lane (low/ground/high). LOCKED: the near-miss is evaluated ONLY in the
- * else branch after a false hitbox check, 1x per hazard (hazard.nearMissed),
- * and never touches hitboxes.
+ * a full Turbo. NOTE (measured 28 Nov, parent): the autopilot is a
+ * lane-changer by design, so it earns only 0-2 shaves on a clean run — the
+ * shave is a human-skill bonus for a player who jumps/slides over in-lane
+ * hazards, and it is verified live by the ?shot=play staging (a forced live
+ * close shave with floatText + Turbo charging), not by the autopilot run.
+ * The scroll step is 20-36 px, so a hazard's leading edge lands inside the
+ * 18 px window on roughly 18/step of its approaches, and ~70% of hazards
+ * are clearable in-lane (low/ground/high). LOCKED: the near-miss is
+ * evaluated ONLY in the else branch after a false hitbox check, 1x per
+ * hazard (hazard.nearMissed), and never touches hitboxes.
  */
 export const CLOSE_SHAVE = {
   /** Max x-gap, in px, between a hazard's leading edge and the hitbox. */

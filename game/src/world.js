@@ -35,9 +35,11 @@
 // (20–36 px) is wider than the 18 px window: a hazard's leading edge lands
 // inside the window on the approach on roughly 18/step of its runs, and its
 // trailing edge lands inside the window on the departure on about the same
-// share — together about 0.84 of in-lane clearable hazards pay out, ~20 on
-// a clean autopilot run. Either side is the same "last instant" moment, and
-// both are read only after the hitbox check has already said false.
+// share — together about 0.84 of in-lane clearable hazards pay out. (The
+// autopilot is a lane-changer, so it sees only ~2 in-lane hazards a run;
+// the shave is a human-skill bonus, verified live by the ?shot=play
+// staging.) Either side is the same "last instant" moment, and both are
+// read only after the hitbox check has already said false.
 
 import {
   BANNER_SECONDS,
