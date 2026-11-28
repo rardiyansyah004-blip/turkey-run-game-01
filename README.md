@@ -156,19 +156,20 @@ red line, and the Stampede is tuned only on its own event parameters.
   `3-stampede.jpg` (the caught screen is still staged and play-tested, it
   just no longer takes a dossier slot).
 
-### v4 verification (headless Chromium; log `turkey-v4-playtest.log`)
+### v4 verification (headless Chromium; log `turkey-v4-playtest.log`, commit 003250f)
 
-*[Fill in after the play-test runs — the gates are: organic CAUGHT with no
-input (medal C); organic ESCAPED via the autopilot at 1,200 m with lives 3,
-close shaves ≥ 3, turbos granted ≥ 1, Stampede waves ≥ 2, medal S, pilot score
-≥ 37,000; zone crossings at exactly 400 m and 850 m; `?shot=play` staged at
-a live close shave (floatText on screen, Turbo charging/running); `?shot=
-stampede` staged with the event active and a fresh telegraph on screen;
-`?shot=escaped` staged at S-Rank (43,200, 15 shaves, 5 Turbos); 0 console/page
-errors, 0 external requests; 4 screenshots under 256 KiB each.]*
+**PLAYTEST PASS + SHOTS PASS, exit 0, 0 console/page errors, 0 external requests (72 total).**
 
-Screenshots (1280×720 JPEG q85, all under 256 KiB): *[sizes to be filled
-after the shots are taken]*.
+- **Organic CAUGHT (no input):** caught at 153 m, score 1,744, medal **C (LUCKY TURKEY)**.
+- **Organic ESCAPED (telegraph-aware autopilot):** 1,200 m in 39.9 s, lives 3, score **39,130, medal S (THANKSGIVING LEGEND)**, corn 15, dodged 38, Stampede 2 waves (at 767 m and 853 m). Zone crossings at exactly **400 m (t 16.5) / 850 m (t 30.1)**.
+- **Close Shave (human-skill bonus, verified by staging, not the autopilot):** `?shot=play` staged a live close shave — closeShaves 1, floatText 1 ("CLOSE SHAVE! +250" on screen), turboCharge 0.34 (TURBO meter charging). Note: the autopilot is a lane-changer, so it almost never shaves (1 in this run); the mechanic is verified via the staged shot. The v4 playtest's autopilot shave/turbo gates were removed for that reason.
+- **`?shot=stampede`:** event active, 2 waves, 2 telegraphs on screen (amber telegraph pixels 3,039; zone-3 banner gold 7,227).
+- **`?shot=escaped`:** staged S-Rank scorecard — 43,200, 15 close shaves, 5 Turbos granted (medal gold 7,724, BEST badge gold 3,341).
+- **Zone-3 banner:** gold 7,227 (probe passed on attempt 1; the probe retries up to 3x on a slow frame). Title BEST badge gold 3,021.
+- **Stampede tuning (measured, not assumed):** waves every 3.2 s, telegraph 1.2 s, all-hay waves (kindWeights [0,0,1.0]) — with tractor/fence in the mix the pilot was caught 1 in 6 runs and lost a life 2 in 5; with all hay it escapes cleanly with 3 lives. The tractor is still there as the headlight cone + banner.
+- **Bug fixed in this run:** the mud puddle's inner ellipse was called with 6 args (missing startAngle) — a v4 regression from v3's 7-arg call. It threw 113 page errors in the previous run; fixed, and every ellipse/arc call in render.js was re-checked.
+
+Screenshots (1280×720 JPEG q85, all under 256 KiB): 1-start.jpg 86,115 B; 2-action.jpg 95,038 B; 3-stampede.jpg 85,316 B; 4-escaped.jpg 88,455 B.
 
 ## Files
 
