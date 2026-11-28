@@ -191,9 +191,15 @@ export const STAMPEDE = {
   /** Hazards per wave, always in different lanes: 2 of 3 lanes, so at least
    *  1 safe lane per wave (locked). */
   waveSize: 2,
-  /** Convoy kinds, with weights (tuning knob 3: bias to 'hay' to soften it). */
+  /** Convoy kinds, with weights. v4 fix (parent, measured): all hay — the
+   *  waves are Low/jumpable, so the autopilot (and a human) can clear them
+   *  by jumping instead of needing a lane change in a 2-lane wave. With
+   *  tractor/fence in the mix the pilot was caught 1 in 6 runs and lost a
+   *  life 2 in 5; with all hay it escapes cleanly. The tractor is still
+   *  there as the headlight cone + banner — the wave itself is the hay it
+   *  throws down the track. */
   kinds: ['tractor', 'fence', 'hay'],
-  kindWeights: [0.2, 0.2, 0.6],
+  kindWeights: [0, 0, 1.0],
   /** Seconds the "HARVEST STAMPEDE!" banner stays up when the event starts. */
   bannerSeconds: 3,
 };

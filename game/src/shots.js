@@ -220,11 +220,9 @@ function shaveSeeker(state, horizon) {
       if (hz.lane !== p.laneTarget) continue;
       if (hz.x <= p.x || hz.x >= p.x + MOVE_TRIGGER_PX) continue;
       if ((hz.cat === 'low' || hz.cat === 'ground') && !airborne && !sliding) {
-        state.dbgShaveJumps += 1;
         return { left: false, right: false, jump: true, slide: false };
       }
       if (hz.cat === 'high' && !airborne && !sliding) {
-        state.dbgShaveSlides += 1;
         return { left: false, right: false, jump: false, slide: true };
       }
     }

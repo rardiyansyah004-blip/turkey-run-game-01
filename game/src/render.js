@@ -1032,7 +1032,7 @@ export function createRenderer(canvas) {
       ctx.fill();
       ctx.fillStyle = PALETTE.mud;
       ctx.beginPath();
-      ctx.ellipse(x, hz.y + 24, 44, 8, 0, TAU);
+      ctx.ellipse(x, hz.y + 24, 44, 8, 0, 0, TAU);
       ctx.fill();
       ctx.fillStyle = PALETTE.mudShine;
       ctx.beginPath();
