@@ -1492,11 +1492,13 @@ export function createRenderer(canvas) {
       ctx.restore();
     }
     turkey(400, 430, state.time * 6, Math.abs(Math.sin(state.time * 3)) * 26, { big: 1.1 });
-    // The Sanctuary Scorecard: six run stats plus the rank medal.
-    scorecard(state, 700, 290, 320);
-    medalPill(860, 490, state.score, 20);
-    // v3: the gold BEST badge, under the medal.
-    pillBadge(640, 530, bestBadgeLabel(best, ui), 18);
+    // The Sanctuary Scorecard: six run stats plus the rank medal. It starts
+    // at y=315, BELOW the wooden sign (which ends at y=296) — the v4 draft
+    // had it at 290, so the DISTANCE row sat on the sign's bottom edge.
+    scorecard(state, 700, 315, 320);
+    medalPill(860, 505, state.score, 20);
+    // v3: the gold BEST badge, under the medal (moved down with the card).
+    pillBadge(640, 545, bestBadgeLabel(best, ui), 18);
     bigButton(againRect, 'RUN AGAIN', false);
     text('or press SPACE', 640, 638, 16, PALETTE.muted, 'center', 700);
   }

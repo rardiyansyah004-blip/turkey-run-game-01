@@ -168,8 +168,9 @@ red line, and the Stampede is tuned only on its own event parameters.
 - **Zone-3 banner:** gold 7,227 (probe passed on attempt 1; the probe retries up to 3x on a slow frame). Title BEST badge gold 3,021.
 - **Stampede tuning (measured, not assumed):** waves every 3.2 s, telegraph 1.2 s, all-hay waves (kindWeights [0,0,1.0]) — with tractor/fence in the mix the pilot was caught 1 in 6 runs and lost a life 2 in 5; with all hay it escapes cleanly with 3 lives. The tractor is still there as the headlight cone + banner.
 - **Bug fixed in this run:** the mud puddle's inner ellipse was called with 6 args (missing startAngle) — a v4 regression from v3's 7-arg call. It threw 113 page errors in the previous run; fixed, and every ellipse/arc call in render.js was re-checked.
+- **Layout fix (after the inspector viewed the screenshots):** the escaped scorecard started at y=290, so the DISTANCE row sat on the wooden "SANCTUARY REACHED" sign's bottom edge (sign ends y=296). Moved the card to y=315, the medal pill to y=505, the BEST badge to y=545. Re-ran the full playtest: **PLAYTEST PASS + SHOTS PASS again (pilot 39,442, S, 3 lives, 2 waves)**, and the escaped screenshot now shows a clean card with no overlap.
 
-Screenshots (1280×720 JPEG q85, all under 256 KiB): 1-start.jpg 86,115 B; 2-action.jpg 95,038 B; 3-stampede.jpg 85,316 B; 4-escaped.jpg 88,455 B.
+Screenshots (1280×720 JPEG q85, all under 256 KiB): 1-start.jpg 86,115 B; 2-action.jpg 95,038 B; 3-stampede.jpg 85,316 B; 4-escaped.jpg 88,624 B.
 
 ## Files
 
